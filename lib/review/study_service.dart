@@ -1,0 +1,518 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:drift/drift.dart';
+import 'package:flashcards/data/db/database.dart';
+import 'package:flashcards/data/import/anki_schedule.dart';
+import 'package:flashcards/data/import/anki_template.dart';
+import 'package:fsrs_dart/fsrs_dart.dart';
+
+class DeckSummary {
+  const DeckSummary({
+    required this.deck,
+    required this.news,
+    required this.learning,
+    required this.reviews,
+  });
+
+  final DeckRow deck;
+  final int news;
+  final int learning;
+  final int reviews;
+
+  int get total => news + learning + reviews;
+}
+
+class StudyStats {
+  const StudyStats({
+    required this.reviewsToday,
+    required this.again,
+    required this.hard,
+    required this.good,
+    required this.easy,
+    required this.ratedLast30Days,
+    required this.rememberedLast30Days,
+    required this.dueToday,
+    required this.dueTomorrow,
+  });
+
+  final int reviewsToday;
+  final int again;
+  final int hard;
+  final int good;
+  final int easy;
+  final int ratedLast30Days;
+  final int rememberedLast30Days;
+  final int dueToday;
+  final int dueTomorrow;
+
+  double? get successRate => ratedLast30Days == 0
+      ? null
+      : rememberedLast30Days / ratedLast30Days;
+}
+
+class CardContent {
+  const CardContent({
+    required this.card,
+    required this.deck,
+    required this.rendered,
+  });
+
+  final CardRow card;
+  final DeckRow deck;
+  final RenderedCard rendered;
+}
+
+class StudyService {
+  StudyService(this.db);
+
+  final AppDatabase db;
+
+  Future<List<DeckSummary>> home(DateTime now) async {
+    final decks = await _decks();
+    final cards = await db.select(db.cards).get();
+    final usage = await _usageSince(startOfLocalDay(now));
+    final summaries = [
+      for (final deck in decks)
+        _summarize(
+          deck,
+          decks,
+          cards,
+          usage,
+          now,
+        ),
+    ];
+    summaries.sort((a, b) => a.deck.name.compareTo(b.deck.name));
+    return summaries;
+  }
+
+  Future<List<CardRow>> queue({
+    required int rootDeckId,
+    required DateTime now,
+  }) async {
+    final decks = await _decks();
+    final root = decks.where((deck) => deck.id == rootDeckId).firstOrNull;
+    if (root == null) return const [];
+    final family = _family(decks, root);
+    final ids = family.map((deck) => deck.id).toSet();
+    final cards = await (db.select(db.cards)
+          ..where((row) => row.deckId.isIn(ids)))
+        .get();
+    final usage = await _usageSince(startOfLocalDay(now));
+    return _buildQueue(family, cards, usage, now);
+  }
+
+  Future<CardContent?> contentFor(CardRow card) async {
+    final note = await (db.select(db.notes)
+          ..where((row) => row.id.equals(card.noteId)))
+        .getSingleOrNull();
+    if (note == null) return null;
+    final type = await (db.select(db.noteTypes)
+          ..where((row) => row.id.equals(note.noteTypeId)))
+        .getSingleOrNull();
+    final deck = await (db.select(db.decks)
+          ..where((row) => row.id.equals(card.deckId)))
+        .getSingleOrNull();
+    if (type == null || deck == null) return null;
+    final template = _template(type.templatesJson, card.templateOrd);
+    final rendered = renderAnkiCard(
+      questionTemplate: template?['qfmt'] as String? ?? '',
+      answerTemplate: template?['afmt'] as String? ?? '',
+      css: type.css,
+      fieldNames: _strings(type.fieldsJson),
+      fieldValues: _strings(note.fieldsJson),
+      cardOrd: card.templateOrd,
+      deckName: deck.name,
+      noteTypeName: type.name,
+      templateName: template?['name'] as String? ?? 'Carte',
+      tags: note.tags,
+    );
+    return CardContent(card: card, deck: deck, rendered: rendered);
+  }
+
+  Future<FsrsPreview> preview(CardRow card, DateTime now) async {
+    final deck = await _deck(card.deckId);
+    return schedulerFor(deck).preview(_toFsrs(card), now: now.toUtc());
+  }
+
+  Future<void> answer(CardRow card, FsrsRating rating, DateTime now) async {
+    final deck = await _deck(card.deckId);
+    final result = schedulerFor(deck).review(
+      _toFsrs(card),
+      rating,
+      now: now.toUtc(),
+    );
+    await db.transaction(() async {
+      await _saveReviewedCard(card.id, result.card);
+      await db.into(db.reviewLogs).insert(
+        ReviewLogsCompanion.insert(
+          cardId: card.id,
+          deckId: card.deckId,
+          rating: rating.value,
+          reviewedAtMillis: now.toUtc().millisecondsSinceEpoch,
+          introducedNew: card.phase == 'new',
+          countedReview: card.phase == 'review',
+          previousPhase: card.phase,
+          previousStability: Value(card.stability),
+          previousDifficulty: Value(card.difficulty),
+          previousDueMillis: card.dueMillis,
+          previousLastReviewMillis: Value(card.lastReviewMillis),
+          previousStep: card.step,
+          previousReps: card.reps,
+          previousLapses: card.lapses,
+          previousNewPosition: card.newPosition,
+          previousSuspended: card.suspended,
+          previousBuriedUntilMillis: Value(card.buriedUntilMillis),
+        ),
+      );
+    });
+  }
+
+  Future<bool> undo() async {
+    final log = await (db.select(db.reviewLogs)
+          ..orderBy([(row) => OrderingTerm.desc(row.id)])
+          ..limit(1))
+        .getSingleOrNull();
+    if (log == null) return false;
+    final card = await (db.select(db.cards)
+          ..where((row) => row.id.equals(log.cardId)))
+        .getSingleOrNull();
+    if (card == null) return false;
+    final earlier = await (db.select(db.reviewLogs)
+          ..where((row) => row.cardId.equals(card.id) & row.id.isSmallerThanValue(log.id)))
+        .get();
+    await db.transaction(() async {
+      await (db.update(db.cards)..where((row) => row.id.equals(card.id))).write(
+        CardsCompanion(
+          phase: Value(log.previousPhase),
+          stability: Value(log.previousStability),
+          difficulty: Value(log.previousDifficulty),
+          dueMillis: Value(log.previousDueMillis),
+          lastReviewMillis: Value(log.previousLastReviewMillis),
+          step: Value(log.previousStep),
+          reps: Value(log.previousReps),
+          lapses: Value(log.previousLapses),
+          newPosition: Value(log.previousNewPosition),
+          suspended: Value(log.previousSuspended),
+          buriedUntilMillis: Value(log.previousBuriedUntilMillis),
+          scheduleLocked: Value(earlier.isNotEmpty),
+        ),
+      );
+      await (db.delete(db.reviewLogs)..where((row) => row.id.equals(log.id))).go();
+    });
+    return true;
+  }
+
+  Future<StudyStats> stats({int? rootDeckId, required DateTime now}) async {
+    final decks = await _decks();
+    final ids = _scopeIds(decks, rootDeckId);
+    final start = startOfLocalDay(now);
+    final tomorrow = start.add(const Duration(days: 1));
+    final dayAfter = start.add(const Duration(days: 2));
+    final monthAgo = now.toUtc().subtract(const Duration(days: 30));
+    final logs = await (db.select(db.reviewLogs)
+          ..where((row) => row.deckId.isIn(ids)))
+        .get();
+    final cards = await (db.select(db.cards)
+          ..where((row) => row.deckId.isIn(ids)))
+        .get();
+    var reviewsToday = 0;
+    var again = 0;
+    var hard = 0;
+    var good = 0;
+    var easy = 0;
+    var rated = 0;
+    var remembered = 0;
+    for (final log in logs) {
+      if (log.reviewedAtMillis >= start.millisecondsSinceEpoch) {
+        reviewsToday++;
+        switch (log.rating) {
+          case 1:
+            again++;
+          case 2:
+            hard++;
+          case 3:
+            good++;
+          case 4:
+            easy++;
+        }
+      }
+      if (log.reviewedAtMillis >= monthAgo.millisecondsSinceEpoch) {
+        rated++;
+        if (log.rating != 1) remembered++;
+      }
+    }
+    var dueToday = 0;
+    var dueTomorrow = 0;
+    for (final card in cards) {
+      if (card.suspended || card.phase == 'new' || _buried(card, now)) continue;
+      if (card.dueMillis < tomorrow.millisecondsSinceEpoch) {
+        dueToday++;
+      } else if (card.dueMillis < dayAfter.millisecondsSinceEpoch) {
+        dueTomorrow++;
+      }
+    }
+    return StudyStats(
+      reviewsToday: reviewsToday,
+      again: again,
+      hard: hard,
+      good: good,
+      easy: easy,
+      ratedLast30Days: rated,
+      rememberedLast30Days: remembered,
+      dueToday: dueToday,
+      dueTomorrow: dueTomorrow,
+    );
+  }
+
+  FsrsScheduler schedulerFor(DeckRow deck) {
+    List<double>? weights;
+    final raw = deck.fsrsWeights;
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        weights = normalizeFsrsWeights(jsonDecode(raw));
+      } on FormatException {
+        weights = null;
+      }
+    }
+    return buildScheduler(
+      desiredRetention: deck.desiredRetention,
+      weights: weights,
+      learningSteps: minutesToSteps(_doubles(deck.learningStepsMinutes)),
+      relearningSteps: minutesToSteps(_doubles(deck.relearningStepsMinutes)),
+      maxIntervalDays: deck.maxIntervalDays,
+    );
+  }
+
+  Future<List<DeckRow>> _decks() async {
+    final decks = await db.select(db.decks).get();
+    decks.sort((a, b) => a.name.compareTo(b.name));
+    return decks;
+  }
+
+  Future<DeckRow> _deck(int id) async {
+    return (db.select(db.decks)..where((row) => row.id.equals(id))).getSingle();
+  }
+
+  Future<Map<int, _Usage>> _usageSince(DateTime start) async {
+    final logs = await (db.select(db.reviewLogs)..where(
+          (row) => row.reviewedAtMillis.isBiggerOrEqualValue(start.millisecondsSinceEpoch),
+        ))
+        .get();
+    final usage = <int, _Usage>{};
+    for (final log in logs) {
+      final bucket = usage.putIfAbsent(log.deckId, _Usage.new);
+      if (log.introducedNew) bucket.introduced++;
+      if (log.countedReview) bucket.reviews++;
+    }
+    return usage;
+  }
+
+  DeckSummary _summarize(
+    DeckRow root,
+    List<DeckRow> decks,
+    List<CardRow> cards,
+    Map<int, _Usage> usage,
+    DateTime now,
+  ) {
+    final family = _family(decks, root);
+    final ids = family.map((deck) => deck.id).toSet();
+    final queue = _buildQueue(
+      family,
+      cards.where((card) => ids.contains(card.deckId)).toList(),
+      usage,
+      now,
+    );
+    return DeckSummary(
+      deck: root,
+      news: queue.where((card) => card.phase == 'new').length,
+      learning: queue
+          .where((card) => card.phase == 'learning' || card.phase == 'relearning')
+          .length,
+      reviews: queue.where((card) => card.phase == 'review').length,
+    );
+  }
+
+  List<CardRow> _buildQueue(
+    List<DeckRow> family,
+    List<CardRow> cards,
+    Map<int, _Usage> usage,
+    DateTime now,
+  ) {
+    final tomorrow = startOfLocalDay(now).add(const Duration(days: 1));
+    final quotas = {
+      for (final deck in family)
+        deck.id: _Quota(
+          news: math.max(0, deck.newPerDay - (usage[deck.id]?.introduced ?? 0)),
+          reviews: math.max(0, deck.reviewsPerDay - (usage[deck.id]?.reviews ?? 0)),
+        ),
+    };
+    final overdueLearning = <CardRow>[];
+    final reviews = <CardRow>[];
+    final fresh = <CardRow>[];
+    for (final card in cards) {
+      if (card.suspended || _buried(card, now)) continue;
+      final learning = card.phase == 'learning' || card.phase == 'relearning';
+      if (learning && card.dueMillis <= now.millisecondsSinceEpoch) {
+        overdueLearning.add(card);
+      } else if (card.phase == 'review' &&
+          card.dueMillis < tomorrow.millisecondsSinceEpoch) {
+        reviews.add(card);
+      } else if (card.phase == 'new') {
+        fresh.add(card);
+      }
+    }
+    int byDue(CardRow a, CardRow b) {
+      final due = a.dueMillis.compareTo(b.dueMillis);
+      return due != 0 ? due : a.id.compareTo(b.id);
+    }
+
+    overdueLearning.sort(byDue);
+    reviews.sort(byDue);
+    fresh.sort((a, b) {
+      final position = a.newPosition.compareTo(b.newPosition);
+      return position != 0 ? position : a.id.compareTo(b.id);
+    });
+
+    bool take(CardRow card, String kind) {
+      final quota = quotas[card.deckId];
+      if (quota == null) return false;
+      if (kind == 'new') {
+        if (quota.news <= 0) return false;
+        quota.news--;
+        return true;
+      }
+      if (kind == 'review') {
+        if (quota.reviews <= 0) return false;
+        quota.reviews--;
+        return true;
+      }
+      return true;
+    }
+
+    return [
+      ...overdueLearning.where((card) => take(card, 'learning')),
+      ...reviews.where((card) => take(card, 'review')),
+      ...fresh.where((card) => take(card, 'new')),
+    ];
+  }
+
+  Future<void> _saveReviewedCard(int id, FsrsCard card) async {
+    final companion = switch (card) {
+      FsrsActiveCard active => CardsCompanion(
+        phase: Value(active.phase.name),
+        stability: Value(active.memory.stability),
+        difficulty: Value(active.memory.difficulty),
+        dueMillis: Value(active.due.millisecondsSinceEpoch),
+        lastReviewMillis: Value(active.lastReview.millisecondsSinceEpoch),
+        step: Value(active.step),
+        reps: Value(active.reps),
+        lapses: Value(active.lapses),
+        scheduleLocked: const Value(true),
+      ),
+      FsrsNewCard fresh => CardsCompanion(
+        phase: const Value('new'),
+        stability: const Value(null),
+        difficulty: const Value(null),
+        dueMillis: Value(fresh.due.millisecondsSinceEpoch),
+        lastReviewMillis: const Value(null),
+        step: const Value(0),
+        reps: Value(fresh.reps),
+        lapses: Value(fresh.lapses),
+        scheduleLocked: const Value(true),
+      ),
+    };
+    await (db.update(db.cards)..where((row) => row.id.equals(id))).write(companion);
+  }
+
+  FsrsCard _toFsrs(CardRow card) {
+    return cardToFsrs(
+      MappedSchedule(
+        phase: card.phase,
+        stability: card.stability,
+        difficulty: card.difficulty,
+        due: DateTime.fromMillisecondsSinceEpoch(card.dueMillis, isUtc: true),
+        lastReview: card.lastReviewMillis == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(card.lastReviewMillis!, isUtc: true),
+        step: card.step,
+        reps: card.reps,
+        lapses: card.lapses,
+        suspended: card.suspended,
+        buriedUntil: card.buriedUntilMillis == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(card.buriedUntilMillis!, isUtc: true),
+        newPosition: card.newPosition,
+      ),
+      id: card.id,
+    );
+  }
+}
+
+class _Usage {
+  int introduced = 0;
+  int reviews = 0;
+}
+
+class _Quota {
+  _Quota({required this.news, required this.reviews});
+
+  int news;
+  int reviews;
+}
+
+DateTime startOfLocalDay(DateTime instant) {
+  final local = instant.toLocal();
+  return DateTime(local.year, local.month, local.day);
+}
+
+bool _buried(CardRow card, DateTime now) {
+  final until = card.buriedUntilMillis;
+  return until != null && until > now.millisecondsSinceEpoch;
+}
+
+List<DeckRow> _family(List<DeckRow> decks, DeckRow root) {
+  return [
+    for (final deck in decks)
+      if (deck.name == root.name || deck.name.startsWith('${root.name}::')) deck,
+  ];
+}
+
+Set<int> _scopeIds(List<DeckRow> decks, int? rootDeckId) {
+  if (rootDeckId == null) return decks.map((deck) => deck.id).toSet();
+  final root = decks.where((deck) => deck.id == rootDeckId).firstOrNull;
+  if (root == null) return {};
+  return _family(decks, root).map((deck) => deck.id).toSet();
+}
+
+List<String> _strings(String raw) {
+  final decoded = jsonDecode(raw);
+  if (decoded is! List) return const [];
+  return [for (final item in decoded) item.toString()];
+}
+
+List<double> _doubles(String raw) {
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return const [1, 10];
+    return [
+      for (final item in decoded)
+        if (item is num && item > 0) item.toDouble(),
+    ];
+  } on FormatException {
+    return const [1, 10];
+  }
+}
+
+Map<String, dynamic>? _template(String raw, int ord) {
+  final decoded = jsonDecode(raw);
+  if (decoded is! List) return null;
+  Map<String, dynamic>? first;
+  for (final item in decoded) {
+    if (item is! Map) continue;
+    final map = item.cast<String, dynamic>();
+    first ??= map;
+    if (map['ord'] == ord) return map;
+  }
+  return first;
+}
