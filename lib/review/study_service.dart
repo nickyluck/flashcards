@@ -93,7 +93,8 @@ class StudyService {
     final decks = await _decks();
     final root = decks.where((deck) => deck.id == rootDeckId).firstOrNull;
     if (root == null) return const [];
-    final family = _family(decks, root);
+    final family = _activeFamily(decks, root);
+    if (family.isEmpty) return const [];
     final ids = family.map((deck) => deck.id).toSet();
     final cards = await (db.select(db.cards)
           ..where((row) => row.deckId.isIn(ids)))
@@ -213,8 +214,13 @@ class StudyService {
     final logs = await (db.select(db.reviewLogs)
           ..where((row) => row.deckId.isIn(ids)))
         .get();
+    final byName = {for (final deck in decks) deck.name: deck};
+    final activeIds = ids.where((id) {
+      final deck = decks.where((item) => item.id == id).firstOrNull;
+      return deck != null && _branchEnabled(deck, byName);
+    }).toSet();
     final cards = await (db.select(db.cards)
-          ..where((row) => row.deckId.isIn(ids)))
+          ..where((row) => row.deckId.isIn(activeIds.isEmpty ? {-1} : activeIds)))
         .get();
     var reviewsToday = 0;
     var again = 0;
@@ -262,6 +268,42 @@ class StudyService {
       rememberedLast30Days: remembered,
       dueToday: dueToday,
       dueTomorrow: dueTomorrow,
+    );
+  }
+
+  Future<DeckRow?> findDeck(int deckId) {
+    return (db.select(db.decks)..where((row) => row.id.equals(deckId))).getSingleOrNull();
+  }
+
+  Future<void> setDeckEnabled(int deckId, {required bool enabled}) {
+    return (db.update(db.decks)..where((row) => row.id.equals(deckId))).write(
+      DecksCompanion(enabled: Value(enabled)),
+    );
+  }
+
+  Future<void> saveDeckOptions({
+    required int deckId,
+    required bool enabled,
+    required int newPerDay,
+    required int reviewsPerDay,
+    required double desiredRetention,
+    required int maxIntervalDays,
+    required List<double> learningMinutes,
+    required List<double> relearningMinutes,
+    bool resetWeights = false,
+  }) {
+    final retention = desiredRetention.clamp(0.7, 0.99).toDouble();
+    return (db.update(db.decks)..where((row) => row.id.equals(deckId))).write(
+      DecksCompanion(
+        enabled: Value(enabled),
+        newPerDay: Value(newPerDay.clamp(0, 9999)),
+        reviewsPerDay: Value(reviewsPerDay.clamp(0, 9999)),
+        desiredRetention: Value(retention),
+        maxIntervalDays: Value(maxIntervalDays.clamp(1, 36500)),
+        learningStepsMinutes: Value(jsonEncode(learningMinutes)),
+        relearningStepsMinutes: Value(jsonEncode(relearningMinutes)),
+        fsrsWeights: resetWeights ? const Value(null) : const Value.absent(),
+      ),
     );
   }
 
@@ -315,7 +357,7 @@ class StudyService {
     Map<int, _Usage> usage,
     DateTime now,
   ) {
-    final family = _family(decks, root);
+    final family = _activeFamily(decks, root);
     final ids = family.map((deck) => deck.id).toSet();
     final queue = _buildQueue(
       family,
@@ -476,6 +518,60 @@ List<DeckRow> _family(List<DeckRow> decks, DeckRow root) {
     for (final deck in decks)
       if (deck.name == root.name || deck.name.startsWith('${root.name}::')) deck,
   ];
+}
+
+/// Decks that contribute cards when [root] is studied: [root] itself and the
+/// descendants that stay enabled all the way down from [root].
+List<DeckRow> _activeFamily(List<DeckRow> decks, DeckRow root) {
+  if (!root.enabled) return const [];
+  final byName = {for (final deck in decks) deck.name: deck};
+  return [
+    for (final deck in _family(decks, root))
+      if (_enabledFrom(root, deck, byName)) deck,
+  ];
+}
+
+bool _enabledFrom(DeckRow root, DeckRow deck, Map<String, DeckRow> byName) {
+  var name = deck.name;
+  while (true) {
+    final current = byName[name];
+    if (current == null || !current.enabled) return false;
+    if (current.name == root.name) return true;
+    final parts = name.split('::');
+    if (parts.length <= 1) return false;
+    name = parts.sublist(0, parts.length - 1).join('::');
+  }
+}
+
+bool _branchEnabled(DeckRow deck, Map<String, DeckRow> byName) {
+  var name = deck.name;
+  while (true) {
+    final current = byName[name];
+    if (current == null || !current.enabled) return false;
+    final parts = name.split('::');
+    if (parts.length <= 1) return true;
+    name = parts.sublist(0, parts.length - 1).join('::');
+  }
+}
+
+List<double>? parseStepMinutes(String raw) {
+  final parts = raw.split(RegExp(r'[\s,;]+')).where((part) => part.isNotEmpty);
+  final values = <double>[];
+  for (final part in parts) {
+    final value = double.tryParse(part.replaceAll(',', '.'));
+    if (value == null || value <= 0 || !value.isFinite) return null;
+    values.add(value);
+  }
+  if (values.isEmpty) return null;
+  return values;
+}
+
+String formatStepMinutes(String raw) {
+  final values = _doubles(raw);
+  if (values.isEmpty) return '';
+  return values
+      .map((value) => value == value.roundToDouble() ? '${value.round()}' : '$value')
+      .join(' ');
 }
 
 Set<int> _scopeIds(List<DeckRow> decks, int? rootDeckId) {
