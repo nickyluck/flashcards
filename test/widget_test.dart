@@ -32,6 +32,9 @@ void main() {
       if (root.existsSync()) root.deleteSync(recursive: true);
     });
 
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
     await tester.pumpWidget(
       FlashcardsApp(library: Library(db: db, mediaDir: media, webDir: web)),
     );
@@ -39,7 +42,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.text('Démo'), findsOneWidget);
-    expect(find.textContaining('1 nouvelles'), findsOneWidget);
+    expect(find.textContaining('1 nouvelle'), findsOneWidget);
     await tester.tap(find.text('Démo'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
@@ -65,5 +68,46 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Révisions aujourd\'hui'), findsOneWidget);
     expect(find.text('1'), findsWidgets);
+  });
+
+  testWidgets('les réglages du paquet enregistrent la limite du jour', (tester) async {
+    late Directory root;
+    late AppDatabase db;
+    late Directory web;
+    late Directory media;
+    await tester.runAsync(() async {
+      root = await Directory.systemTemp.createTemp('flashcards-options');
+      db = AppDatabase.memory();
+      web = Directory('${root.path}/web')..createSync();
+      media = Directory('${web.path}/media')..createSync();
+      final file = File('${root.path}/simple.apkg');
+      await file.writeAsBytes(buildSimpleApkg());
+      await ApkgImporter(db: db, mediaDir: media).importFile(file, now: DateTime.now());
+    });
+    addTearDown(() async {
+      await db.close();
+      if (root.existsSync()) root.deleteSync(recursive: true);
+    });
+
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      FlashcardsApp(library: Library(db: db, mediaDir: media, webDir: web)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.tap(find.byTooltip('Réglages'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Nouvelles cartes par jour'), findsOneWidget);
+    expect(find.textContaining('Rétention souhaitée'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, '20'), '5');
+    await tester.tap(find.text('Enregistrer'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.textContaining('5 nouv./jour'), findsOneWidget);
   });
 }

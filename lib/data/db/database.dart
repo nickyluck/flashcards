@@ -26,6 +26,8 @@ class Decks extends Table {
 
   TextColumn get relearningStepsMinutes =>
       text().withDefault(const Constant('[10.0]'))();
+
+  BoolColumn get enabled => boolean().withDefault(const Constant(true))();
 }
 
 @DataClassName('NoteTypeRow')
@@ -143,5 +145,14 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.memory() : super(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+    onUpgrade: (migrator, from, to) async {
+      if (from < 2) {
+        await migrator.addColumn(decks, decks.enabled);
+      }
+    },
+  );
 }

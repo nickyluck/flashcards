@@ -123,6 +123,21 @@ class $DecksTable extends Decks with TableInfo<$DecksTable, DeckRow> {
         requiredDuringInsert: false,
         defaultValue: const Constant('[10.0]'),
       );
+  static const VerificationMeta _enabledMeta = const VerificationMeta(
+    'enabled',
+  );
+  @override
+  late final GeneratedColumn<bool> enabled = GeneratedColumn<bool>(
+    'enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("enabled" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -135,6 +150,7 @@ class $DecksTable extends Decks with TableInfo<$DecksTable, DeckRow> {
     maxIntervalDays,
     learningStepsMinutes,
     relearningStepsMinutes,
+    enabled,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -227,6 +243,12 @@ class $DecksTable extends Decks with TableInfo<$DecksTable, DeckRow> {
         ),
       );
     }
+    if (data.containsKey('enabled')) {
+      context.handle(
+        _enabledMeta,
+        enabled.isAcceptableOrUnknown(data['enabled']!, _enabledMeta),
+      );
+    }
     return context;
   }
 
@@ -276,6 +298,10 @@ class $DecksTable extends Decks with TableInfo<$DecksTable, DeckRow> {
         DriftSqlType.string,
         data['${effectivePrefix}relearning_steps_minutes'],
       )!,
+      enabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}enabled'],
+      )!,
     );
   }
 
@@ -296,6 +322,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
   final int maxIntervalDays;
   final String learningStepsMinutes;
   final String relearningStepsMinutes;
+  final bool enabled;
   const DeckRow({
     required this.id,
     required this.ankiId,
@@ -307,6 +334,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
     required this.maxIntervalDays,
     required this.learningStepsMinutes,
     required this.relearningStepsMinutes,
+    required this.enabled,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -323,6 +351,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
     map['max_interval_days'] = Variable<int>(maxIntervalDays);
     map['learning_steps_minutes'] = Variable<String>(learningStepsMinutes);
     map['relearning_steps_minutes'] = Variable<String>(relearningStepsMinutes);
+    map['enabled'] = Variable<bool>(enabled);
     return map;
   }
 
@@ -340,6 +369,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
       maxIntervalDays: Value(maxIntervalDays),
       learningStepsMinutes: Value(learningStepsMinutes),
       relearningStepsMinutes: Value(relearningStepsMinutes),
+      enabled: Value(enabled),
     );
   }
 
@@ -363,6 +393,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
       relearningStepsMinutes: serializer.fromJson<String>(
         json['relearningStepsMinutes'],
       ),
+      enabled: serializer.fromJson<bool>(json['enabled']),
     );
   }
   @override
@@ -381,6 +412,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
       'relearningStepsMinutes': serializer.toJson<String>(
         relearningStepsMinutes,
       ),
+      'enabled': serializer.toJson<bool>(enabled),
     };
   }
 
@@ -395,6 +427,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
     int? maxIntervalDays,
     String? learningStepsMinutes,
     String? relearningStepsMinutes,
+    bool? enabled,
   }) => DeckRow(
     id: id ?? this.id,
     ankiId: ankiId ?? this.ankiId,
@@ -407,6 +440,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
     learningStepsMinutes: learningStepsMinutes ?? this.learningStepsMinutes,
     relearningStepsMinutes:
         relearningStepsMinutes ?? this.relearningStepsMinutes,
+    enabled: enabled ?? this.enabled,
   );
   DeckRow copyWithCompanion(DecksCompanion data) {
     return DeckRow(
@@ -432,6 +466,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
       relearningStepsMinutes: data.relearningStepsMinutes.present
           ? data.relearningStepsMinutes.value
           : this.relearningStepsMinutes,
+      enabled: data.enabled.present ? data.enabled.value : this.enabled,
     );
   }
 
@@ -447,7 +482,8 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
           ..write('reviewsPerDay: $reviewsPerDay, ')
           ..write('maxIntervalDays: $maxIntervalDays, ')
           ..write('learningStepsMinutes: $learningStepsMinutes, ')
-          ..write('relearningStepsMinutes: $relearningStepsMinutes')
+          ..write('relearningStepsMinutes: $relearningStepsMinutes, ')
+          ..write('enabled: $enabled')
           ..write(')'))
         .toString();
   }
@@ -464,6 +500,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
     maxIntervalDays,
     learningStepsMinutes,
     relearningStepsMinutes,
+    enabled,
   );
   @override
   bool operator ==(Object other) =>
@@ -478,7 +515,8 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
           other.reviewsPerDay == this.reviewsPerDay &&
           other.maxIntervalDays == this.maxIntervalDays &&
           other.learningStepsMinutes == this.learningStepsMinutes &&
-          other.relearningStepsMinutes == this.relearningStepsMinutes);
+          other.relearningStepsMinutes == this.relearningStepsMinutes &&
+          other.enabled == this.enabled);
 }
 
 class DecksCompanion extends UpdateCompanion<DeckRow> {
@@ -492,6 +530,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
   final Value<int> maxIntervalDays;
   final Value<String> learningStepsMinutes;
   final Value<String> relearningStepsMinutes;
+  final Value<bool> enabled;
   const DecksCompanion({
     this.id = const Value.absent(),
     this.ankiId = const Value.absent(),
@@ -503,6 +542,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
     this.maxIntervalDays = const Value.absent(),
     this.learningStepsMinutes = const Value.absent(),
     this.relearningStepsMinutes = const Value.absent(),
+    this.enabled = const Value.absent(),
   });
   DecksCompanion.insert({
     this.id = const Value.absent(),
@@ -515,6 +555,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
     this.maxIntervalDays = const Value.absent(),
     this.learningStepsMinutes = const Value.absent(),
     this.relearningStepsMinutes = const Value.absent(),
+    this.enabled = const Value.absent(),
   }) : ankiId = Value(ankiId),
        name = Value(name);
   static Insertable<DeckRow> custom({
@@ -528,6 +569,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
     Expression<int>? maxIntervalDays,
     Expression<String>? learningStepsMinutes,
     Expression<String>? relearningStepsMinutes,
+    Expression<bool>? enabled,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -542,6 +584,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
         'learning_steps_minutes': learningStepsMinutes,
       if (relearningStepsMinutes != null)
         'relearning_steps_minutes': relearningStepsMinutes,
+      if (enabled != null) 'enabled': enabled,
     });
   }
 
@@ -556,6 +599,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
     Value<int>? maxIntervalDays,
     Value<String>? learningStepsMinutes,
     Value<String>? relearningStepsMinutes,
+    Value<bool>? enabled,
   }) {
     return DecksCompanion(
       id: id ?? this.id,
@@ -569,6 +613,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
       learningStepsMinutes: learningStepsMinutes ?? this.learningStepsMinutes,
       relearningStepsMinutes:
           relearningStepsMinutes ?? this.relearningStepsMinutes,
+      enabled: enabled ?? this.enabled,
     );
   }
 
@@ -609,6 +654,9 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
         relearningStepsMinutes.value,
       );
     }
+    if (enabled.present) {
+      map['enabled'] = Variable<bool>(enabled.value);
+    }
     return map;
   }
 
@@ -624,7 +672,8 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
           ..write('reviewsPerDay: $reviewsPerDay, ')
           ..write('maxIntervalDays: $maxIntervalDays, ')
           ..write('learningStepsMinutes: $learningStepsMinutes, ')
-          ..write('relearningStepsMinutes: $relearningStepsMinutes')
+          ..write('relearningStepsMinutes: $relearningStepsMinutes, ')
+          ..write('enabled: $enabled')
           ..write(')'))
         .toString();
   }
@@ -3416,6 +3465,7 @@ typedef $$DecksTableCreateCompanionBuilder = DecksCompanion Function({
   Value<int> maxIntervalDays,
   Value<String> learningStepsMinutes,
   Value<String> relearningStepsMinutes,
+  Value<bool> enabled,
 });
 typedef $$DecksTableUpdateCompanionBuilder = DecksCompanion Function({
   Value<int> id,
@@ -3428,6 +3478,7 @@ typedef $$DecksTableUpdateCompanionBuilder = DecksCompanion Function({
   Value<int> maxIntervalDays,
   Value<String> learningStepsMinutes,
   Value<String> relearningStepsMinutes,
+  Value<bool> enabled,
 });
 
 class $$DecksTableFilterComposer extends Composer<_$AppDatabase, $DecksTable> {
@@ -3485,6 +3536,11 @@ class $$DecksTableFilterComposer extends Composer<_$AppDatabase, $DecksTable> {
 
   ColumnFilters<String> get relearningStepsMinutes => $composableBuilder(
     column: $table.relearningStepsMinutes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get enabled => $composableBuilder(
+    column: $table.enabled,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -3547,6 +3603,11 @@ class $$DecksTableOrderingComposer
     column: $table.relearningStepsMinutes,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get enabled => $composableBuilder(
+    column: $table.enabled,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$DecksTableAnnotationComposer
@@ -3599,6 +3660,9 @@ class $$DecksTableAnnotationComposer
     column: $table.relearningStepsMinutes,
     builder: (column) => column,
   );
+
+  GeneratedColumn<bool> get enabled =>
+      $composableBuilder(column: $table.enabled, builder: (column) => column);
 }
 
 class $$DecksTableTableManager
@@ -3639,6 +3703,7 @@ class $$DecksTableTableManager
                 Value<int> maxIntervalDays = const Value.absent(),
                 Value<String> learningStepsMinutes = const Value.absent(),
                 Value<String> relearningStepsMinutes = const Value.absent(),
+                Value<bool> enabled = const Value.absent(),
               }) => DecksCompanion(
                 id: id,
                 ankiId: ankiId,
@@ -3650,6 +3715,7 @@ class $$DecksTableTableManager
                 maxIntervalDays: maxIntervalDays,
                 learningStepsMinutes: learningStepsMinutes,
                 relearningStepsMinutes: relearningStepsMinutes,
+                enabled: enabled,
               ),
           createCompanionCallback:
               ({
@@ -3663,6 +3729,7 @@ class $$DecksTableTableManager
                 Value<int> maxIntervalDays = const Value.absent(),
                 Value<String> learningStepsMinutes = const Value.absent(),
                 Value<String> relearningStepsMinutes = const Value.absent(),
+                Value<bool> enabled = const Value.absent(),
               }) => DecksCompanion.insert(
                 id: id,
                 ankiId: ankiId,
@@ -3674,6 +3741,7 @@ class $$DecksTableTableManager
                 maxIntervalDays: maxIntervalDays,
                 learningStepsMinutes: learningStepsMinutes,
                 relearningStepsMinutes: relearningStepsMinutes,
+                enabled: enabled,
               ),
           withReferenceMapper: (p0) => p0
               .map(

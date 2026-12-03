@@ -234,17 +234,10 @@ class ApkgImporter {
         ),
       );
     }
+    // Limits, FSRS options and the enabled flag belong to the app after the
+    // first import. A later import refreshes cards without resetting them.
     await (db.update(db.decks)..where((row) => row.id.equals(existing.id))).write(
-      DecksCompanion(
-        ankiId: Value(deck.id),
-        desiredRetention: Value(deck.desiredRetention),
-        fsrsWeights: Value(weights),
-        newPerDay: Value(deck.newPerDay),
-        reviewsPerDay: Value(deck.reviewsPerDay),
-        maxIntervalDays: Value(deck.maxIntervalDays),
-        learningStepsMinutes: Value(jsonEncode(deck.learningMinutes)),
-        relearningStepsMinutes: Value(jsonEncode(deck.relearningMinutes)),
-      ),
+      DecksCompanion(ankiId: Value(deck.id)),
     );
     return existing.id;
   }

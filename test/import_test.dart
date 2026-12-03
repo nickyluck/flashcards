@@ -95,5 +95,24 @@ void main() {
     expect(after.dueMillis, reviewed.dueMillis);
     expect(after.phase, reviewed.phase);
     expect(after.stability, reviewed.stability);
+
+    final deck = (await db.select(db.decks).get()).single;
+    await study.saveDeckOptions(
+      deckId: deck.id,
+      enabled: false,
+      newPerDay: 3,
+      reviewsPerDay: 15,
+      desiredRetention: 0.85,
+      maxIntervalDays: 120,
+      learningMinutes: const [2, 15],
+      relearningMinutes: const [20],
+    );
+    await importBytes(bytes);
+    final kept = (await db.select(db.decks).get()).single;
+    expect(kept.enabled, isFalse);
+    expect(kept.newPerDay, 3);
+    expect(kept.reviewsPerDay, 15);
+    expect(kept.desiredRetention, 0.85);
+    expect(kept.maxIntervalDays, 120);
   });
 }
