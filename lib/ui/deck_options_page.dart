@@ -124,13 +124,16 @@ class _DeckOptionsPageState extends State<DeckOptionsPage> {
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Paquet activé'),
                     subtitle: const Text(
-                      'Un paquet désactivé ne propose plus ses cartes. Un paquet parent ignore aussi ses sous-paquets désactivés.',
+                      'Désactiver ce paquet désactive aussi ses sous-paquets. Le réactiver les réactive tous.',
                     ),
                     value: _enabled,
                     onChanged: (value) => setState(() => _enabled = value),
                   ),
                   const SizedBox(height: 8),
-                  Text('Limites du jour', style: Theme.of(context).textTheme.titleMedium),
+                  Text(
+                    'Limites du jour',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                   const SizedBox(height: 8),
                   Text(
                     'Ces plafonds comptent les cartes de ce paquet. Chaque sous-paquet a les siens.',
@@ -157,7 +160,10 @@ class _DeckOptionsPageState extends State<DeckOptionsPage> {
                     validator: _validateCount,
                   ),
                   const SizedBox(height: 24),
-                  Text('Algorithme FSRS', style: Theme.of(context).textTheme.titleMedium),
+                  Text(
+                    'Algorithme FSRS',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                   const SizedBox(height: 8),
                   Text(
                     'Rétention souhaitée : ${(_retention * 100).round()} %. Une valeur plus haute fait revenir les cartes plus tôt.',
@@ -191,7 +197,8 @@ class _DeckOptionsPageState extends State<DeckOptionsPage> {
                     decoration: const InputDecoration(
                       labelText: 'Étapes d\'apprentissage (minutes)',
                       hintText: '1 10',
-                      helperText: 'Durées séparées par des espaces. Exemple : 1 10',
+                      helperText:
+                          'Durées séparées par des espaces. Exemple : 1 10',
                       border: OutlineInputBorder(),
                     ),
                     validator: _validateSteps,
@@ -202,7 +209,8 @@ class _DeckOptionsPageState extends State<DeckOptionsPage> {
                     decoration: const InputDecoration(
                       labelText: 'Étapes de réapprentissage (minutes)',
                       hintText: '10',
-                      helperText: 'Durées séparées par des espaces. Exemple : 10',
+                      helperText:
+                          'Durées séparées par des espaces. Exemple : 10',
                       border: OutlineInputBorder(),
                     ),
                     validator: _validateSteps,

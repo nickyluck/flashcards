@@ -1,15 +1,22 @@
 import 'package:flashcards/data/import/anki_schedule.dart';
 import 'package:flashcards/review/study_service.dart';
 import 'package:flashcards/ui/card_surface.dart';
+import 'package:flashcards/ui/due_label.dart';
 import 'package:flashcards/ui/library_scope.dart';
 import 'package:fsrs_dart/fsrs_dart.dart';
 import 'package:material_ui/material_ui.dart';
 
 class ReviewPage extends StatefulWidget {
-  const ReviewPage({required this.deckId, required this.deckName, super.key});
+  const ReviewPage({
+    required this.deckId,
+    required this.deckName,
+    this.practice,
+    super.key,
+  });
 
   final int deckId;
   final String deckName;
+  final PracticeRequest? practice;
 
   @override
   State<ReviewPage> createState() => _ReviewPageState();
@@ -23,6 +30,8 @@ class _ReviewPageState extends State<ReviewPage> {
   Object? _error;
   List<CardContent> _queue = const [];
   FsrsPreview? _preview;
+  DueCounts? _due;
+  CardContent? _undoCard;
   var _undoReady = false;
   var _started = false;
 
@@ -39,15 +48,28 @@ class _ReviewPageState extends State<ReviewPage> {
   }
 
   Future<void> _reload({bool keepUndo = false}) async {
+    final practice = widget.practice;
     setState(() {
       _loading = true;
       _error = null;
       _revealed = false;
       _preview = null;
-      if (!keepUndo) _undoReady = false;
+      if (!keepUndo) {
+        _undoReady = false;
+        _undoCard = null;
+      }
     });
     try {
-      final rows = await _study.queue(rootDeckId: widget.deckId, now: DateTime.now());
+      final now = DateTime.now();
+      final due = await _study.dueCounts(rootDeckId: widget.deckId, now: now);
+      final rows = practice == null
+          ? await _study.queue(rootDeckId: widget.deckId, now: now)
+          : await _study.practiceQueue(
+              rootDeckId: widget.deckId,
+              now: now,
+              source: practice.source,
+              limit: practice.limit,
+            );
       final contents = <CardContent>[];
       for (final row in rows) {
         final content = await _study.contentFor(row);
@@ -56,6 +78,7 @@ class _ReviewPageState extends State<ReviewPage> {
       if (!mounted) return;
       setState(() {
         _queue = contents;
+        _due = due;
         _loading = false;
         _busy = false;
       });
@@ -95,10 +118,36 @@ class _ReviewPageState extends State<ReviewPage> {
     if (current == null || _busy) return;
     setState(() => _busy = true);
     try {
-      await _study.answer(current.card, rating, DateTime.now());
+      final practice = widget.practice;
+      final now = DateTime.now();
+      if (practice == null) {
+        await _study.answer(current.card, rating, now);
+        if (!mounted) return;
+        setState(() => _undoReady = true);
+        await _reload(keepUndo: true);
+        return;
+      }
+      await _study.answerPractice(
+        current.card,
+        rating,
+        now,
+        persist: practice.persist,
+      );
       if (!mounted) return;
-      setState(() => _undoReady = true);
-      await _reload(keepUndo: true);
+      final due = await _study.dueCounts(
+        rootDeckId: widget.deckId,
+        now: DateTime.now(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _undoCard = current;
+        _undoReady = practice.persist;
+        _queue = _queue.sublist(1);
+        _due = due;
+        _revealed = false;
+        _preview = null;
+        _busy = false;
+      });
     } on Object catch (error) {
       if (!mounted) return;
       setState(() {
@@ -110,6 +159,36 @@ class _ReviewPageState extends State<ReviewPage> {
 
   Future<void> _undo() async {
     if (_busy) return;
+    final practice = widget.practice;
+    if (practice != null) {
+      final card = _undoCard;
+      if (!practice.persist || card == null) return;
+      setState(() => _busy = true);
+      final undone = await _study.undo();
+      if (!mounted) return;
+      if (!undone) {
+        setState(() {
+          _undoReady = false;
+          _busy = false;
+        });
+        return;
+      }
+      final due = await _study.dueCounts(
+        rootDeckId: widget.deckId,
+        now: DateTime.now(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _queue = [card, ..._queue];
+        _undoCard = null;
+        _undoReady = false;
+        _revealed = false;
+        _preview = null;
+        _due = due;
+        _busy = false;
+      });
+      return;
+    }
     setState(() => _busy = true);
     final undone = await _study.undo();
     if (!mounted) return;
@@ -145,18 +224,27 @@ class _ReviewPageState extends State<ReviewPage> {
     }
     final current = _queue.firstOrNull;
     if (current == null) {
+      final due = _due;
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (due != null) ...[
+                Text(dueTodayLabel(news: due.news, reviews: due.reviews)),
+                const SizedBox(height: 12),
+              ],
               Text(
                 'Session terminée',
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               const SizedBox(height: 8),
-              const Text('Rien à réviser pour le moment.'),
+              Text(
+                widget.practice == null
+                    ? 'Rien à réviser pour le moment.'
+                    : 'Aucune carte ne correspond à cette révision.',
+              ),
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(),
@@ -168,15 +256,29 @@ class _ReviewPageState extends State<ReviewPage> {
       );
     }
     final library = LibraryScope.of(context);
-    final side = _revealed ? current.rendered.answer : current.rendered.question;
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final side = _revealed
+        ? current.rendered.answer
+        : current.rendered.question;
+    final due = _due;
+    final practice = widget.practice;
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: Align(
             alignment: Alignment.centerLeft,
-            child: Text('${_queue.length} restante${_queue.length > 1 ? 's' : ''}'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (due != null)
+                  Text(dueTodayLabel(news: due.news, reviews: due.reviews)),
+                Text(
+                  '${_queue.length} restante${_queue.length > 1 ? 's' : ''}',
+                ),
+                if (practice != null)
+                  Text(practice.persist ? 'Révision ciblée' : 'Révision libre'),
+              ],
+            ),
           ),
         ),
         Expanded(
@@ -187,7 +289,6 @@ class _ReviewPageState extends State<ReviewPage> {
             css: current.rendered.css,
             webDir: library.webDir,
             mediaDir: library.mediaDir,
-            dark: dark,
           ),
         ),
         SafeArea(
@@ -220,15 +321,40 @@ class _ReviewPageState extends State<ReviewPage> {
 
     return Row(
       children: [
-        _gradeButton('Encore', label(preview?.again), FsrsRating.again, Colors.red.shade700),
-        _gradeButton('Difficile', label(preview?.hard), FsrsRating.hard, Colors.orange.shade800),
-        _gradeButton('Bien', label(preview?.good), FsrsRating.good, Colors.green.shade700),
-        _gradeButton('Facile', label(preview?.easy), FsrsRating.easy, Colors.blue.shade700),
+        _gradeButton(
+          'Encore',
+          label(preview?.again),
+          FsrsRating.again,
+          Colors.red.shade700,
+        ),
+        _gradeButton(
+          'Difficile',
+          label(preview?.hard),
+          FsrsRating.hard,
+          Colors.orange.shade800,
+        ),
+        _gradeButton(
+          'Bien',
+          label(preview?.good),
+          FsrsRating.good,
+          Colors.green.shade700,
+        ),
+        _gradeButton(
+          'Facile',
+          label(preview?.easy),
+          FsrsRating.easy,
+          Colors.blue.shade700,
+        ),
       ],
     );
   }
 
-  Widget _gradeButton(String title, String interval, FsrsRating rating, Color color) {
+  Widget _gradeButton(
+    String title,
+    String interval,
+    FsrsRating rating,
+    Color color,
+  ) {
     return Expanded(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -243,10 +369,7 @@ class _ReviewPageState extends State<ReviewPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-              Text(
-                interval,
-                style: const TextStyle(fontSize: 12),
-              ),
+              Text(interval, style: const TextStyle(fontSize: 12)),
             ],
           ),
         ),

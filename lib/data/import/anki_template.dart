@@ -69,7 +69,10 @@ RenderedCard renderAnkiCard({
     cardOrd: cardOrd,
     reveal: true,
   );
-  final answerHtml = answer.html.replaceAll(frontSidePlaceholder, question.html);
+  final answerHtml = answer.html.replaceAll(
+    frontSidePlaceholder,
+    question.html,
+  );
 
   return RenderedCard(
     question: question,
@@ -98,9 +101,15 @@ RenderedSide _renderSide(
   return RenderedSide(html: sanitizeHtml(withoutSounds), sounds: sounds);
 }
 
+final _mediaFieldPattern = RegExp(
+  r'''<(img|svg|video)\b|\[sound:''',
+  caseSensitive: false,
+);
+
 bool _nonEmpty(Map<String, String> values, String name) {
   final value = values[name];
   if (value == null) return false;
+  if (_mediaFieldPattern.hasMatch(value)) return true;
   final stripped = stripTags(value)
       .replaceAll('&nbsp;', ' ')
       .replaceAll('\u00a0', ' ')
@@ -145,7 +154,11 @@ String _renderTag(
 String _field(Map<String, String> values, String name) =>
     values[name.trim()] ?? '';
 
-String _renderCloze(String field, {required int cardOrd, required bool reveal}) {
+String _renderCloze(
+  String field, {
+  required int cardOrd,
+  required bool reveal,
+}) {
   final current = cardOrd + 1;
   return _htmlBreaks(field).replaceAllMapped(_clozePattern, (match) {
     final number = int.tryParse(match.group(1)!) ?? 0;
@@ -218,22 +231,19 @@ String escapeHtml(String value) => value
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 
-String plainTextFromHtml(String html) => stripTags(html)
-    .replaceAll('&nbsp;', ' ')
-    .replaceAll('&amp;', '&')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll(RegExp(r'\s+'), ' ')
-    .trim();
+String plainTextFromHtml(String html) =>
+    stripTags(html)
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
 
 String sanitizeHtml(String html) {
   var output = html.replaceAll(
-    RegExp(
-      r'<script\b[^>]*>.*?</script>',
-      caseSensitive: false,
-      dotAll: true,
-    ),
+    RegExp(r'<script\b[^>]*>.*?</script>', caseSensitive: false, dotAll: true),
     '',
   );
   output = output.replaceAll(
@@ -259,27 +269,30 @@ String sanitizeHtml(String html) {
     ),
     '',
   );
-  output = output.replaceAll(RegExp(r'javascript\s*:', caseSensitive: false), '');
+  output = output.replaceAll(
+    RegExp(r'javascript\s*:', caseSensitive: false),
+    '',
+  );
   return output;
 }
 
 String sanitizeCss(String css) {
-  var output = css.replaceAll(
-    RegExp(r'</style', caseSensitive: false),
+  var output = css.replaceAll(RegExp(r'</style', caseSensitive: false), '');
+  output = output.replaceAll(RegExp(r'<script', caseSensitive: false), '');
+  output = output.replaceAll(
+    RegExp(r'@import[^;]*;', caseSensitive: false),
     '',
   );
-  output = output.replaceAll(RegExp(r'<script', caseSensitive: false), '');
-  output = output.replaceAll(RegExp(r'@import[^;]*;', caseSensitive: false), '');
   output = output.replaceAll(
     RegExp(r'expression\s*\(', caseSensitive: false),
     '',
   );
-  output = output.replaceAll(RegExp(r'javascript\s*:', caseSensitive: false), '');
   output = output.replaceAll(
-    RegExp(
-      r'''url\(\s*(['"]?)https?:[^)'"]+\1\s*\)''',
-      caseSensitive: false,
-    ),
+    RegExp(r'javascript\s*:', caseSensitive: false),
+    '',
+  );
+  output = output.replaceAll(
+    RegExp(r'''url\(\s*(['"]?)https?:[^)'"]+\1\s*\)''', caseSensitive: false),
     'none',
   );
   return output;
@@ -339,22 +352,18 @@ String? localMediaUrl(String raw) {
   return 'media/${Uri.encodeComponent(decoded)}';
 }
 
-String cardDocument({
-  required String css,
-  required String body,
-  required bool dark,
-}) {
-  final background = dark ? '#121212' : '#ffffff';
-  final foreground = dark ? '#f2f2f2' : '#1a1a1a';
+String cardDocument({required String css, required String body}) {
   return '''
 <!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <style>
-html, body { margin: 0; }
-body.card { padding: 16px; font-size: 22px; line-height: 1.45; background: $background; color: $foreground; }
+html { color-scheme: only light; }
+html, body { margin: 0; background: #ffffff; color: #1a1a1a; }
+body.card { padding: 16px; font-size: 22px; line-height: 1.45; }
 .cloze { font-weight: bold; color: #1a5fb4; }
 img, svg, video { max-width: 100%; height: auto; }
 $css

@@ -4,8 +4,11 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flashcards/data/db/database.dart';
 import 'package:flashcards/data/import/apkg_importer.dart';
 import 'package:flashcards/review/study_service.dart';
+import 'package:flashcards/ui/deck_cards_page.dart';
 import 'package:flashcards/ui/deck_options_page.dart';
+import 'package:flashcards/ui/due_label.dart';
 import 'package:flashcards/ui/library_scope.dart';
+import 'package:flashcards/ui/practice_sheet.dart';
 import 'package:flashcards/ui/review_page.dart';
 import 'package:flashcards/ui/stats_page.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +23,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   late final StudyService _study;
   Future<List<DeckSummary>>? _decks;
+  final _expanded = <int>{};
 
   @override
   void didChangeDependencies() {
@@ -43,11 +47,100 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _openOptions(DeckRow deck) async {
     final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
-        builder: (_) => DeckOptionsPage(deckId: deck.id),
-      ),
+      MaterialPageRoute<bool>(builder: (_) => DeckOptionsPage(deckId: deck.id)),
     );
     if (saved == true) await _reload();
+  }
+
+  Future<void> _openCards(DeckRow deck) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            DeckCardsPage(deckId: deck.id, deckName: shortDeckName(deck.name)),
+      ),
+    );
+    await _reload();
+  }
+
+  Future<void> _practice(DeckRow deck) async {
+    final request = await showPracticeSheet(context);
+    if (request == null || !mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ReviewPage(
+          deckId: deck.id,
+          deckName: deck.name.replaceAll('::', ' › '),
+          practice: request,
+        ),
+      ),
+    );
+    await _reload();
+  }
+
+  Future<void> _studyDeck(DeckRow deck) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ReviewPage(
+          deckId: deck.id,
+          deckName: deck.name.replaceAll('::', ' › '),
+        ),
+      ),
+    );
+    await _reload();
+  }
+
+  Future<void> _deleteDeck(DeckSummary summary, List<DeckSummary> decks) async {
+    final name = shortDeckName(summary.deck.name);
+    final children = decks
+        .where((item) => item.deck.name.startsWith('${summary.deck.name}::'))
+        .length;
+    final detail = children == 0
+        ? 'Supprimer « $name » ? Les cartes seront effacées. Cette action est irréversible.'
+        : 'Supprimer « $name » et $children sous-paquet${children > 1 ? 's' : ''} ? Les cartes seront effacées. Cette action est irréversible.';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Supprimer le paquet'),
+        content: Text(detail),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _study.deleteDeck(summary.deck.id);
+    _expanded.remove(summary.deck.id);
+    await _reload();
+  }
+
+  void _onDeckAction(
+    DeckSummary summary,
+    List<DeckSummary> decks,
+    String action,
+  ) {
+    switch (action) {
+      case 'options':
+        _openOptions(summary.deck);
+      case 'practice':
+        _practice(summary.deck);
+      case 'cards':
+        _openCards(summary.deck);
+      case 'delete':
+        _deleteDeck(summary, decks);
+    }
+  }
+
+  void _toggleExpanded(int deckId) {
+    setState(() {
+      if (!_expanded.add(deckId)) _expanded.remove(deckId);
+    });
   }
 
   Future<void> _import() async {
@@ -94,12 +187,15 @@ class _HomePageState extends State<HomePage> {
     } on ImportException catch (error) {
       if (!mounted) return;
       Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
     } on Object {
       if (!mounted) return;
       Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ce fichier n\'est pas un paquet Anki lisible.')),
+        const SnackBar(
+          content: Text('Ce fichier n\'est pas un paquet Anki lisible.'),
+        ),
       );
     }
   }
@@ -133,9 +229,12 @@ class _HomePageState extends State<HomePage> {
             return const Center(child: CircularProgressIndicator());
           }
           if (snapshot.hasError) {
-            return Center(child: Text('Impossible de lire les paquets.\n${snapshot.error}'));
+            return Center(
+              child: Text('Impossible de lire les paquets.\n${snapshot.error}'),
+            );
           }
-          final decks = snapshot.data ?? const [];
+          final decks = snapshot.data ?? const <DeckSummary>[];
+          final visible = visibleDecks(decks, _expanded);
           if (decks.isEmpty) {
             return Center(
               child: Padding(
@@ -165,39 +264,62 @@ class _HomePageState extends State<HomePage> {
           }
           return ListView.separated(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
-            itemCount: decks.length,
+            itemCount: visible.length,
             separatorBuilder: (context, index) {
-              final depth = deckDepth(decks[index].deck.name);
-              final nextDepth = index + 1 < decks.length
-                  ? deckDepth(decks[index + 1].deck.name)
+              final depth = deckDepth(visible[index].deck.name);
+              final nextDepth = index + 1 < visible.length
+                  ? deckDepth(visible[index + 1].deck.name)
                   : 0;
               if (depth > 0 && nextDepth > 0) return const SizedBox(height: 8);
               return const SizedBox(height: 12);
             },
             itemBuilder: (context, index) {
-              final summary = decks[index];
+              final summary = visible[index];
               final deck = summary.deck;
               final depth = deckDepth(deck.name);
-              final title = deck.name.replaceAll('::', ' › ');
               final canStudy = deck.enabled && summary.total > 0;
+              final expanded = _expanded.contains(deck.id);
+              final hasChildren = deckHasChildren(decks, deck.name);
               return Padding(
                 padding: EdgeInsets.only(left: depth * 20),
                 child: Card(
                   margin: EdgeInsets.zero,
                   child: ListTile(
                     enabled: deck.enabled,
+                    leading: hasChildren
+                        ? IconButton(
+                            tooltip: expanded ? 'Replier' : 'Déplier',
+                            onPressed: () => _toggleExpanded(deck.id),
+                            icon: Icon(
+                              expanded
+                                  ? Icons.expand_more
+                                  : Icons.chevron_right,
+                            ),
+                          )
+                        : null,
                     title: Text(shortDeckName(deck.name)),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const SizedBox(height: 6),
-                        if (deck.enabled)
+                        if (deck.enabled) ...[
+                          Text(
+                            dueTodayLabel(
+                              news: summary.dueNews,
+                              reviews: summary.dueReviews,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
                           Wrap(
                             spacing: 6,
                             runSpacing: 6,
                             children: [
                               _CountChip(
-                                label: _countPhrase(summary.news, 'nouvelle', 'nouvelles'),
+                                label: _countPhrase(
+                                  summary.news,
+                                  'nouvelle',
+                                  'nouvelles',
+                                ),
                                 color: const Color(0xFF1D4ED8),
                               ),
                               _CountChip(
@@ -209,12 +331,16 @@ class _HomePageState extends State<HomePage> {
                                 color: const Color(0xFFC2410C),
                               ),
                               _CountChip(
-                                label: _countPhrase(summary.reviews, 'à revoir', 'à revoir'),
+                                label: _countPhrase(
+                                  summary.reviews,
+                                  'à revoir',
+                                  'à revoir',
+                                ),
                                 color: const Color(0xFF15803D),
                               ),
                             ],
-                          )
-                        else
+                          ),
+                        ] else
                           const Text('Désactivé'),
                         const SizedBox(height: 4),
                         Text(
@@ -225,10 +351,28 @@ class _HomePageState extends State<HomePage> {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        IconButton(
-                          tooltip: 'Réglages',
-                          onPressed: () => _openOptions(deck),
-                          icon: const Icon(Icons.tune),
+                        PopupMenuButton<String>(
+                          tooltip: 'Actions du paquet',
+                          onSelected: (action) =>
+                              _onDeckAction(summary, decks, action),
+                          itemBuilder: (context) => const [
+                            PopupMenuItem(
+                              value: 'options',
+                              child: Text('Réglages'),
+                            ),
+                            PopupMenuItem(
+                              value: 'practice',
+                              child: Text('Révision ciblée'),
+                            ),
+                            PopupMenuItem(
+                              value: 'cards',
+                              child: Text('Cartes'),
+                            ),
+                            PopupMenuItem(
+                              value: 'delete',
+                              child: Text('Supprimer'),
+                            ),
+                          ],
                         ),
                         Switch(
                           value: deck.enabled,
@@ -236,19 +380,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ],
                     ),
-                    onTap: canStudy
-                        ? () async {
-                            await Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => ReviewPage(
-                                  deckId: deck.id,
-                                  deckName: title,
-                                ),
-                              ),
-                            );
-                            await _reload();
-                          }
-                        : null,
+                    onTap: canStudy ? () => _studyDeck(deck) : null,
                   ),
                 ),
               );
@@ -277,7 +409,8 @@ class _CountChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Text(
           label,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(color: color),
+          style: Theme.of(context).textTheme.labelMedium
+              ?.copyWith(color: color),
         ),
       ),
     );
@@ -287,6 +420,34 @@ class _CountChip extends StatelessWidget {
 String shortDeckName(String name) => name.split('::').last;
 
 int deckDepth(String name) => '::'.allMatches(name).length;
+
+bool deckHasChildren(List<DeckSummary> decks, String name) {
+  final prefix = '$name::';
+  return decks.any((item) => item.deck.name.startsWith(prefix));
+}
+
+List<DeckSummary> visibleDecks(List<DeckSummary> decks, Set<int> expanded) {
+  final byName = {for (final deck in decks) deck.deck.name: deck};
+  return [
+    for (final deck in decks)
+      if (_ancestorsExpanded(deck.deck.name, byName, expanded)) deck,
+  ];
+}
+
+bool _ancestorsExpanded(
+  String name,
+  Map<String, DeckSummary> byName,
+  Set<int> expanded,
+) {
+  final parts = name.split('::');
+  var prefix = parts.first;
+  for (var i = 1; i < parts.length; i++) {
+    final parent = byName[prefix];
+    if (parent == null || !expanded.contains(parent.deck.id)) return false;
+    prefix = '$prefix::${parts[i]}';
+  }
+  return true;
+}
 
 String _countPhrase(int count, String singular, String plural) {
   return '$count ${count == 1 ? singular : plural}';

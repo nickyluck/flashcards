@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fsrs_dart/fsrs_dart.dart';
 
 import 'support/apkg_fixture.dart';
+
 import 'dart:io';
 
 void main() {
@@ -24,7 +25,10 @@ void main() {
 
     final study = StudyService(db);
     final now = DateTime.utc(2026, 1, 1, 12);
-    final queue = await study.queue(rootDeckId: (await db.select(db.decks).get()).single.id, now: now);
+    final queue = await study.queue(
+      rootDeckId: (await db.select(db.decks).get()).single.id,
+      now: now,
+    );
     expect(queue, hasLength(1));
     expect(queue.single.phase, 'new');
 
@@ -33,13 +37,19 @@ void main() {
 
     await study.answer(queue.single, FsrsRating.good, now);
     final updated = (await db.select(db.cards).get()).single;
-    final due = DateTime.fromMillisecondsSinceEpoch(updated.dueMillis, isUtc: true);
+    final due = DateTime.fromMillisecondsSinceEpoch(
+      updated.dueMillis,
+      isUtc: true,
+    );
     expect(due.isAfter(now), isTrue);
     expect(updated.scheduleLocked, isTrue);
 
     final stats = await study.stats(now: now);
     expect(stats.reviewsToday, 1);
     expect(stats.good, 1);
+    expect(stats.days, hasLength(30));
+    expect(stats.days.last.good, 1);
+    expect(stats.days.last.introduced, 1);
 
     expect(await study.undo(), isTrue);
     final restored = (await db.select(db.cards).get()).single;

@@ -1,5 +1,6 @@
 import 'package:flashcards/review/study_service.dart';
 import 'package:flashcards/ui/library_scope.dart';
+import 'package:flashcards/ui/stats_chart.dart';
 import 'package:material_ui/material_ui.dart';
 
 class StatsPage extends StatefulWidget {
@@ -23,7 +24,8 @@ class _StatsPageState extends State<StatsPage> {
     _stats ??= _load();
   }
 
-  Future<StudyStats> _load() => _study.stats(rootDeckId: _deckId, now: DateTime.now());
+  Future<StudyStats> _load() =>
+      _study.stats(rootDeckId: _deckId, now: DateTime.now());
 
   void _select(int? deckId) {
     setState(() {
@@ -67,13 +69,21 @@ class _StatsPageState extends State<StatsPage> {
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (snapshot.hasError || snapshot.data == null) {
-                    return Text('Impossible de calculer les statistiques.\n${snapshot.error}');
+                    return Text(
+                      'Impossible de calculer les statistiques.\n${snapshot.error}',
+                    );
                   }
                   final stats = snapshot.data!;
                   final rate = stats.successRate;
                   return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _StatTile('Révisions aujourd\'hui', '${stats.reviewsToday}'),
+                      DailyBarsChart(days: stats.days),
+                      const SizedBox(height: 16),
+                      _StatTile(
+                        'Révisions aujourd\'hui',
+                        '${stats.reviewsToday}',
+                      ),
                       _StatTile('Encore', '${stats.again}'),
                       _StatTile('Difficile', '${stats.hard}'),
                       _StatTile('Bien', '${stats.good}'),
