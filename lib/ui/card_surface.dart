@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
@@ -8,6 +9,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:webview_flutter/webview_flutter.dart';
 
+/// Nom de fichier unique pour chaque affichage, afin que la WebView ne réutilise
+/// pas la question mise en cache au moment d'afficher la réponse.
+String cardHtmlFileName(int stamp) => 'card-$stamp.html';
+
 class CardSurface extends StatelessWidget {
   const CardSurface({
     required this.html,
@@ -16,7 +21,6 @@ class CardSurface extends StatelessWidget {
     required this.css,
     required this.webDir,
     required this.mediaDir,
-    required this.dark,
     super.key,
   });
 
@@ -26,7 +30,6 @@ class CardSurface extends StatelessWidget {
   final String css;
   final Directory webDir;
   final Directory mediaDir;
-  final bool dark;
 
   static bool get usesWebView {
     if (Platform.isAndroid || Platform.isIOS) return true;
@@ -36,7 +39,7 @@ class CardSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final body = rewriteLocalUrls(html);
-    final document = cardDocument(css: rewriteLocalUrls(css), body: body, dark: dark);
+    final document = cardDocument(css: rewriteLocalUrls(css), body: body);
     return Column(
       children: [
         Expanded(
@@ -53,8 +56,7 @@ class CardSurface extends StatelessWidget {
                   ),
           ),
         ),
-        if (sounds.isNotEmpty)
-          _SoundBar(sounds: sounds, mediaDir: mediaDir),
+        if (sounds.isNotEmpty) _SoundBar(sounds: sounds, mediaDir: mediaDir),
       ],
     );
   }
@@ -145,6 +147,8 @@ class _CardWebView extends StatefulWidget {
 class _CardWebViewState extends State<_CardWebView> {
   WebViewController? _controller;
   var _ready = false;
+  var _publishSerial = 0;
+  String? _publishedPath;
 
   @override
   void initState() {
@@ -155,15 +159,17 @@ class _CardWebViewState extends State<_CardWebView> {
   @override
   void didUpdateWidget(_CardWebView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.document != widget.document && _ready) {
-      _publish();
+    if (oldWidget.document != widget.document) {
+      unawaited(_publish());
     }
   }
 
   Future<void> _prepare() async {
+    _sweepStalePages();
     await _ensureMathJax(widget.webDir);
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(const Color(0xFFFFFFFF))
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (request) {
@@ -180,19 +186,52 @@ class _CardWebViewState extends State<_CardWebView> {
     if (mounted) setState(() => _ready = true);
   }
 
+  void _sweepStalePages() {
+    if (!widget.webDir.existsSync()) return;
+    for (final entity in widget.webDir.listSync()) {
+      if (entity is! File) continue;
+      final name = p.basename(entity.path);
+      if (name.startsWith('card-') && name.endsWith('.html')) {
+        entity.deleteSync();
+      }
+    }
+  }
+
   Future<void> _publish() async {
-    final file = File(p.join(widget.webDir.path, 'card.html'));
-    await file.writeAsString(widget.document, flush: true);
+    final serial = ++_publishSerial;
+    final document = widget.document;
+    final name = cardHtmlFileName(
+      DateTime.now().microsecondsSinceEpoch + serial,
+    );
+    final file = File(p.join(widget.webDir.path, name));
+    await file.writeAsString(document, flush: true);
+    if (!mounted || serial != _publishSerial || _controller == null) {
+      if (await file.exists()) await file.delete();
+      return;
+    }
+    final previous = _publishedPath;
+    _publishedPath = file.path;
     await _controller?.loadFile(file.path);
+    if (serial != _publishSerial) return;
+    if (previous != null && previous != file.path) {
+      final old = File(previous);
+      if (await old.exists()) await old.delete();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
     if (!_ready || controller == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const ColoredBox(
+        color: Color(0xFFFFFFFF),
+        child: Center(child: CircularProgressIndicator()),
+      );
     }
-    return WebViewWidget(controller: controller);
+    return ColoredBox(
+      color: const Color(0xFFFFFFFF),
+      child: WebViewWidget(controller: controller),
+    );
   }
 }
 

@@ -1,4 +1,5 @@
 import 'package:flashcards/data/import/anki_template.dart';
+import 'package:flashcards/ui/card_surface.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -89,7 +90,54 @@ void main() {
     );
     expect(card.css, isNot(contains('@import')));
     expect(card.css, contains('color: red'));
-    expect(rewriteLocalUrls('<img src="pic.png">'), '<img src="media/pic.png">');
-    expect(rewriteLocalUrls('<img src="https://example.com/a.png">'), '<img src="">');
+    expect(
+      rewriteLocalUrls('<img src="pic.png">'),
+      '<img src="media/pic.png">',
+    );
+    expect(
+      rewriteLocalUrls('<img src="https://example.com/a.png">'),
+      '<img src="">',
+    );
   });
+
+  test('une image ou un son seuls comptent comme un champ rempli', () {
+    final card = render(
+      question: '{{#Front}}{{Front}}{{/Front}}',
+      answer: '{{#Back}}{{Back}}{{/Back}}',
+      values: const ['<img src="q.png">', '<img src="a.png">'],
+    );
+    expect(card.question.html, contains('q.png'));
+    expect(card.answer.html, contains('a.png'));
+
+    final sound = render(
+      question: '{{#Front}}{{Front}}{{/Front}}{{^Front}}vide{{/Front}}',
+      values: const ['[sound:hi.mp3]', ''],
+    );
+    expect(sound.question.sounds, ['hi.mp3']);
+    expect(sound.question.plain, isNot(contains('vide')));
+
+    final video = render(
+      question: '{{#Front}}{{Front}}{{/Front}}',
+      values: const ['<video src="clip.mp4"></video>', ''],
+    );
+    expect(video.question.html, contains('clip.mp4'));
+  });
+
+  test(
+    'le document de carte reste clair et chaque affichage a sa propre url',
+    () {
+      final document = cardDocument(
+        css: '.card { color: red; }',
+        body: '<img src="media/a.png">',
+      );
+      expect(document, contains('color-scheme: only light'));
+      expect(document, isNot(contains('#121212')));
+      expect(
+        document.indexOf('color-scheme: only light'),
+        lessThan(document.indexOf('color: red')),
+      );
+      expect(cardHtmlFileName(1), 'card-1.html');
+      expect(cardHtmlFileName(1), isNot(cardHtmlFileName(2)));
+    },
+  );
 }

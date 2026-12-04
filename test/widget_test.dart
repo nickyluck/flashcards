@@ -22,10 +22,10 @@ void main() {
       media = Directory('${web.path}/media')..createSync();
       final file = File('${root.path}/simple.apkg');
       await file.writeAsBytes(buildSimpleApkg());
-      await ApkgImporter(db: db, mediaDir: media).importFile(
-        file,
-        now: DateTime.now(),
-      );
+      await ApkgImporter(
+        db: db,
+        mediaDir: media,
+      ).importFile(file, now: DateTime.now());
     });
     addTearDown(() async {
       await db.close();
@@ -36,13 +36,16 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     await tester.pumpWidget(
-      FlashcardsApp(library: Library(db: db, mediaDir: media, webDir: web)),
+      FlashcardsApp(
+        library: Library(db: db, mediaDir: media, webDir: web),
+      ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.text('Démo'), findsOneWidget);
-    expect(find.textContaining('1 nouvelle'), findsOneWidget);
+    expect(find.textContaining('1 due aujourd\'hui'), findsOneWidget);
+    expect(find.textContaining('1 nouvelle'), findsWidgets);
     await tester.tap(find.text('Démo'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
@@ -70,7 +73,9 @@ void main() {
     expect(find.text('1'), findsWidgets);
   });
 
-  testWidgets('les réglages du paquet enregistrent la limite du jour', (tester) async {
+  testWidgets('les réglages du paquet enregistrent la limite du jour', (
+    tester,
+  ) async {
     late Directory root;
     late AppDatabase db;
     late Directory web;
@@ -82,7 +87,10 @@ void main() {
       media = Directory('${web.path}/media')..createSync();
       final file = File('${root.path}/simple.apkg');
       await file.writeAsBytes(buildSimpleApkg());
-      await ApkgImporter(db: db, mediaDir: media).importFile(file, now: DateTime.now());
+      await ApkgImporter(
+        db: db,
+        mediaDir: media,
+      ).importFile(file, now: DateTime.now());
     });
     addTearDown(() async {
       await db.close();
@@ -92,12 +100,17 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
-      FlashcardsApp(library: Library(db: db, mediaDir: media, webDir: web)),
+      FlashcardsApp(
+        library: Library(db: db, mediaDir: media, webDir: web),
+      ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    await tester.tap(find.byTooltip('Réglages'));
+    await tester.tap(find.byTooltip('Actions du paquet'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Réglages'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
