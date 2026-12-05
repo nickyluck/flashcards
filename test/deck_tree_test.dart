@@ -59,4 +59,15 @@ void main() {
       '1 due aujourd\'hui · 1 nouvelle · 0 révisions',
     );
   });
+
+  test('le libellé de session distingue la limite du jour du reste', () {
+    expect(
+      studySessionLabel(news: 2, reviews: 1, learning: 0),
+      '3 cartes à étudier · 2 nouvelles · 1 révision',
+    );
+    expect(
+      waitingLabel(news: 4, reviews: 0),
+      'Hors limite du jour : 4 nouvelles · 0 révisions',
+    );
+  });
 }

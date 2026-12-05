@@ -1,5 +1,6 @@
 import 'package:flashcards/review/study_service.dart';
 import 'package:flashcards/ui/library_scope.dart';
+import 'package:flashcards/ui/regularity_card.dart';
 import 'package:flashcards/ui/stats_chart.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,6 +16,7 @@ class _StatsPageState extends State<StatsPage> {
   int? _deckId;
   Future<StudyStats>? _stats;
   Future<List<DeckSummary>>? _decks;
+  Future<Regularity>? _regularity;
 
   @override
   void didChangeDependencies() {
@@ -22,6 +24,7 @@ class _StatsPageState extends State<StatsPage> {
     _study = StudyService(LibraryScope.of(context).db);
     _decks ??= _study.home(DateTime.now());
     _stats ??= _load();
+    _regularity ??= _study.regularity(now: DateTime.now());
   }
 
   Future<StudyStats> _load() =>
@@ -45,6 +48,15 @@ class _StatsPageState extends State<StatsPage> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              FutureBuilder<Regularity>(
+                future: _regularity,
+                builder: (context, snapshot) {
+                  final regularity = snapshot.data;
+                  if (regularity == null) return const SizedBox.shrink();
+                  return RegularityCard(regularity: regularity, detailed: true);
+                },
+              ),
+              const SizedBox(height: 16),
               DropdownButton<int?>(
                 isExpanded: true,
                 value: _deckId,

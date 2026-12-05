@@ -89,12 +89,53 @@ class DeckNote {
     required this.fieldNames,
     required this.fieldValues,
     required this.preview,
+    required this.deckName,
   });
 
   final int noteId;
   final List<String> fieldNames;
   final List<String> fieldValues;
   final String preview;
+  final String deckName;
+}
+
+/// Points earned by showing up. Derived from the review log, so it stays
+/// consistent if the app was closed for several days.
+class Regularity {
+  const Regularity({
+    required this.score,
+    required this.streak,
+    required this.bestStreak,
+    required this.studiedToday,
+    required this.workedDays,
+  });
+
+  /// +[regularityDailyGain] per studied day, +[regularityBonus] every
+  /// [regularityBonusEvery] consecutive days, minus an increasing penalty
+  /// for each missed day. Never negative.
+  final int score;
+
+  /// Consecutive studied days ending today, or yesterday if today is still open.
+  final int streak;
+  final int bestStreak;
+  final bool studiedToday;
+  final int workedDays;
+
+  static const empty = Regularity(
+    score: 0,
+    streak: 0,
+    bestStreak: 0,
+    studiedToday: false,
+    workedDays: 0,
+  );
+}
+
+const regularityDailyGain = 1;
+const regularityBonusEvery = 7;
+const regularityBonus = 5;
+
+bool repeatsInSession(FsrsRating rating) {
+  return rating == FsrsRating.again || rating == FsrsRating.hard;
 }
 
 class StudyStats {
@@ -168,7 +209,7 @@ class StudyService {
       db.cards,
     )..where((row) => row.deckId.isIn(ids))).get();
     final usage = await _usageSince(startOfLocalDay(now));
-    return _buildQueue(family, cards, usage, now);
+    return _buildQueue(root, family, cards, usage, now, decks);
   }
 
   Future<CardContent?> contentFor(CardRow card) async {
@@ -197,6 +238,14 @@ class StudyService {
       tags: note.tags,
     );
     return CardContent(card: card, deck: deck, rendered: rendered);
+  }
+
+  Future<CardContent?> contentById(int cardId) async {
+    final card = await (db.select(
+      db.cards,
+    )..where((row) => row.id.equals(cardId))).getSingleOrNull();
+    if (card == null) return null;
+    return contentFor(card);
   }
 
   Future<FsrsPreview> preview(CardRow card, DateTime now) async {
@@ -364,6 +413,13 @@ class StudyService {
     );
   }
 
+  Future<Regularity> regularity({required DateTime now}) async {
+    final logs = await db.select(db.reviewLogs).get();
+    return regularityFromDays({
+      for (final log in logs) _localDate(log.reviewedAtMillis),
+    }, now);
+  }
+
   Future<DueCounts> dueCounts({
     required int rootDeckId,
     required DateTime now,
@@ -461,9 +517,16 @@ class StudyService {
   }
 
   Future<List<DeckNote>> notesForDeck(int deckId) async {
+    final decks = await _decks();
+    final root = decks.where((deck) => deck.id == deckId).firstOrNull;
+    if (root == null) return const [];
+    final family = _family(decks, root);
+    final ids = family.map((deck) => deck.id).toSet();
+    if (ids.isEmpty) return const [];
+    final deckNames = {for (final deck in family) deck.id: deck.name};
     final cards = await (db.select(
       db.cards,
-    )..where((row) => row.deckId.equals(deckId))).get();
+    )..where((row) => row.deckId.isIn(ids))).get();
     final byNote = <int, List<CardRow>>{};
     for (final card in cards) {
       byNote.putIfAbsent(card.noteId, () => []).add(card);
@@ -500,10 +563,14 @@ class StudyService {
           fieldNames: fieldNames,
           fieldValues: fieldValues,
           preview: preview.isEmpty ? 'Carte vide' : preview,
+          deckName: deckNames[sample.deckId] ?? root.name,
         ),
       );
     }
-    notes.sort((a, b) => a.preview.compareTo(b.preview));
+    notes.sort((a, b) {
+      final deck = a.deckName.compareTo(b.deckName);
+      return deck != 0 ? deck : a.preview.compareTo(b.preview);
+    });
     return notes;
   }
 
@@ -684,7 +751,7 @@ class StudyService {
     final family = _activeFamily(decks, root);
     final ids = family.map((deck) => deck.id).toSet();
     final owned = cards.where((card) => ids.contains(card.deckId)).toList();
-    final queue = _buildQueue(family, owned, usage, now);
+    final queue = _buildQueue(root, family, owned, usage, now, decks);
     final due = _countDue(owned, now);
     return DeckSummary(
       deck: root,
@@ -723,19 +790,33 @@ class StudyService {
   }
 
   List<CardRow> _buildQueue(
+    DeckRow root,
     List<DeckRow> family,
     List<CardRow> cards,
     Map<int, _Usage> usage,
     DateTime now,
+    List<DeckRow> allDecks,
   ) {
     final tomorrow = startOfLocalDay(now).add(const Duration(days: 1));
+    final byName = {for (final deck in family) deck.name: deck};
+
+    int consumed(DeckRow deck, {required bool news}) {
+      var total = 0;
+      for (final member in _family(allDecks, deck)) {
+        final bucket = usage[member.id];
+        if (bucket == null) continue;
+        total += news ? bucket.introduced : bucket.reviews;
+      }
+      return total;
+    }
+
     final quotas = {
       for (final deck in family)
         deck.id: _Quota(
-          news: math.max(0, deck.newPerDay - (usage[deck.id]?.introduced ?? 0)),
+          news: math.max(0, deck.newPerDay - consumed(deck, news: true)),
           reviews: math.max(
             0,
-            deck.reviewsPerDay - (usage[deck.id]?.reviews ?? 0),
+            deck.reviewsPerDay - consumed(deck, news: false),
           ),
         ),
     };
@@ -766,18 +847,39 @@ class StudyService {
       return position != 0 ? position : a.id.compareTo(b.id);
     });
 
-    bool take(CardRow card, String kind) {
-      final quota = quotas[card.deckId];
-      if (quota == null) return false;
-      if (kind == 'new') {
-        if (quota.news <= 0) return false;
-        quota.news--;
-        return true;
+    List<int> chain(int deckId) {
+      final deck = byName.values.where((item) => item.id == deckId).firstOrNull;
+      if (deck == null) return const [];
+      final ids = <int>[];
+      var name = deck.name;
+      while (true) {
+        final current = byName[name];
+        if (current == null) return const [];
+        ids.add(current.id);
+        if (current.id == root.id) return ids;
+        final parts = name.split('::');
+        if (parts.length <= 1) return const [];
+        name = parts.sublist(0, parts.length - 1).join('::');
       }
-      if (kind == 'review') {
-        if (quota.reviews <= 0) return false;
-        quota.reviews--;
-        return true;
+    }
+
+    bool take(CardRow card, String kind) {
+      final ids = chain(card.deckId);
+      if (ids.isEmpty) return false;
+      if (kind == 'learning') return true;
+      for (final id in ids) {
+        final quota = quotas[id];
+        if (quota == null) return false;
+        final left = kind == 'new' ? quota.news : quota.reviews;
+        if (left <= 0) return false;
+      }
+      for (final id in ids) {
+        final quota = quotas[id]!;
+        if (kind == 'new') {
+          quota.news--;
+        } else {
+          quota.reviews--;
+        }
       }
       return true;
     }
@@ -910,6 +1012,69 @@ class _Quota {
 DateTime startOfLocalDay(DateTime instant) {
   final local = instant.toLocal();
   return DateTime(local.year, local.month, local.day);
+}
+
+DateTime _localDate(int millis) {
+  return startOfLocalDay(
+    DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true),
+  );
+}
+
+DateTime _nextDate(DateTime day) {
+  return DateTime(day.year, day.month, day.day + 1);
+}
+
+/// [studiedDays] are the local dates that contain at least one review.
+/// Today is never treated as a missed day: the penalty starts tomorrow.
+Regularity regularityFromDays(Set<DateTime> studiedDays, DateTime now) {
+  if (studiedDays.isEmpty) return Regularity.empty;
+  final days = studiedDays.map(startOfLocalDay).toSet();
+  final today = startOfLocalDay(now);
+  final sorted = days.toList()..sort();
+  var score = 0;
+  var streak = 0;
+  var best = 0;
+  var missStreak = 0;
+  for (var day = sorted.first; !day.isAfter(today); day = _nextDate(day)) {
+    if (days.contains(day)) {
+      missStreak = 0;
+      streak += 1;
+      if (streak > best) best = streak;
+      score += regularityDailyGain;
+      if (streak % regularityBonusEvery == 0) score += regularityBonus;
+    } else if (day != today) {
+      streak = 0;
+      missStreak += 1;
+      score -= missStreak;
+      if (score < 0) score = 0;
+    }
+  }
+  final studiedToday = days.contains(today);
+  final yesterday = DateTime(today.year, today.month, today.day - 1);
+  final alive = studiedToday || days.contains(yesterday);
+  return Regularity(
+    score: score,
+    streak: alive ? streak : 0,
+    bestStreak: best,
+    studiedToday: studiedToday,
+    workedDays: days.length,
+  );
+}
+
+List<T> appendSessionRepeats<T>({
+  required List<T> scheduled,
+  required List<int> repeatIds,
+  required int Function(T item) idOf,
+  required Map<int, T> available,
+}) {
+  final present = scheduled.map(idOf).toSet();
+  final extra = <T>[];
+  for (final id in repeatIds) {
+    if (present.contains(id)) continue;
+    final item = available[id];
+    if (item != null) extra.add(item);
+  }
+  return [...scheduled, ...extra];
 }
 
 bool _buried(CardRow card, DateTime now) {

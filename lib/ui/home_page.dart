@@ -9,6 +9,7 @@ import 'package:flashcards/ui/deck_options_page.dart';
 import 'package:flashcards/ui/due_label.dart';
 import 'package:flashcards/ui/library_scope.dart';
 import 'package:flashcards/ui/practice_sheet.dart';
+import 'package:flashcards/ui/regularity_card.dart';
 import 'package:flashcards/ui/review_page.dart';
 import 'package:flashcards/ui/stats_page.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,6 +24,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   late final StudyService _study;
   Future<List<DeckSummary>>? _decks;
+  Future<Regularity>? _regularity;
   final _expanded = <int>{};
 
   @override
@@ -30,12 +32,15 @@ class _HomePageState extends State<HomePage> {
     super.didChangeDependencies();
     _study = StudyService(LibraryScope.of(context).db);
     _decks ??= _study.home(DateTime.now());
+    _regularity ??= _study.regularity(now: DateTime.now());
   }
 
   Future<void> _reload() async {
     final future = _study.home(DateTime.now());
+    final regularity = _study.regularity(now: DateTime.now());
     setState(() {
       _decks = future;
+      _regularity = regularity;
     });
     await future;
   }
@@ -262,132 +267,181 @@ class _HomePageState extends State<HomePage> {
               ),
             );
           }
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
-            itemCount: visible.length,
-            separatorBuilder: (context, index) {
-              final depth = deckDepth(visible[index].deck.name);
-              final nextDepth = index + 1 < visible.length
-                  ? deckDepth(visible[index + 1].deck.name)
-                  : 0;
-              if (depth > 0 && nextDepth > 0) return const SizedBox(height: 8);
-              return const SizedBox(height: 12);
-            },
-            itemBuilder: (context, index) {
-              final summary = visible[index];
-              final deck = summary.deck;
-              final depth = deckDepth(deck.name);
-              final canStudy = deck.enabled && summary.total > 0;
-              final expanded = _expanded.contains(deck.id);
-              final hasChildren = deckHasChildren(decks, deck.name);
-              return Padding(
-                padding: EdgeInsets.only(left: depth * 20),
-                child: Card(
-                  margin: EdgeInsets.zero,
-                  child: ListTile(
-                    enabled: deck.enabled,
-                    leading: hasChildren
-                        ? IconButton(
-                            tooltip: expanded ? 'Replier' : 'Déplier',
-                            onPressed: () => _toggleExpanded(deck.id),
-                            icon: Icon(
-                              expanded
-                                  ? Icons.expand_more
-                                  : Icons.chevron_right,
-                            ),
-                          )
-                        : null,
-                    title: Text(shortDeckName(deck.name)),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(height: 6),
-                        if (deck.enabled) ...[
-                          Text(
-                            dueTodayLabel(
-                              news: summary.dueNews,
-                              reviews: summary.dueReviews,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
+          return Column(
+            children: [
+              _RegularityBanner(regularity: _regularity),
+              Expanded(
+                child: ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
+                  itemCount: visible.length,
+                  separatorBuilder: (context, index) {
+                    final depth = deckDepth(visible[index].deck.name);
+                    final nextDepth = index + 1 < visible.length
+                        ? deckDepth(visible[index + 1].deck.name)
+                        : 0;
+                    if (depth > 0 && nextDepth > 0) {
+                      return const SizedBox(height: 8);
+                    }
+                    return const SizedBox(height: 12);
+                  },
+                  itemBuilder: (context, index) {
+                    final summary = visible[index];
+                    final deck = summary.deck;
+                    final depth = deckDepth(deck.name);
+                    final canStudy = deck.enabled && summary.total > 0;
+                    final expanded = _expanded.contains(deck.id);
+                    final hasChildren = deckHasChildren(decks, deck.name);
+                    return Padding(
+                      padding: EdgeInsets.only(left: depth * 20),
+                      child: Card(
+                        margin: EdgeInsets.zero,
+                        child: ListTile(
+                          enabled: deck.enabled,
+                          leading: hasChildren
+                              ? IconButton(
+                                  tooltip: expanded ? 'Replier' : 'Déplier',
+                                  onPressed: () => _toggleExpanded(deck.id),
+                                  icon: Icon(
+                                    expanded
+                                        ? Icons.expand_more
+                                        : Icons.chevron_right,
+                                  ),
+                                )
+                              : null,
+                          title: Text(shortDeckName(deck.name)),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              _CountChip(
-                                label: _countPhrase(
-                                  summary.news,
-                                  'nouvelle',
-                                  'nouvelles',
+                              const SizedBox(height: 6),
+                              if (deck.enabled) ...[
+                                Text(
+                                  studySessionLabel(
+                                    news: summary.news,
+                                    reviews: summary.reviews,
+                                    learning: summary.learning,
+                                  ),
                                 ),
-                                color: const Color(0xFF1D4ED8),
-                              ),
-                              _CountChip(
-                                label: _countPhrase(
-                                  summary.learning,
-                                  'en apprentissage',
-                                  'en apprentissage',
+                                if (summary.dueNews > summary.news ||
+                                    summary.dueReviews > summary.reviews) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    waitingLabel(
+                                      news: summary.dueNews - summary.news,
+                                      reviews:
+                                          summary.dueReviews - summary.reviews,
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    _CountChip(
+                                      label: _countPhrase(
+                                        summary.news,
+                                        'nouvelle',
+                                        'nouvelles',
+                                      ),
+                                      color: const Color(0xFF1D4ED8),
+                                    ),
+                                    _CountChip(
+                                      label: _countPhrase(
+                                        summary.learning,
+                                        'en apprentissage',
+                                        'en apprentissage',
+                                      ),
+                                      color: const Color(0xFFC2410C),
+                                    ),
+                                    _CountChip(
+                                      label: _countPhrase(
+                                        summary.reviews,
+                                        'à revoir',
+                                        'à revoir',
+                                      ),
+                                      color: const Color(0xFF15803D),
+                                    ),
+                                  ],
                                 ),
-                                color: const Color(0xFFC2410C),
-                              ),
-                              _CountChip(
-                                label: _countPhrase(
-                                  summary.reviews,
-                                  'à revoir',
-                                  'à revoir',
-                                ),
-                                color: const Color(0xFF15803D),
+                              ] else
+                                const Text('Désactivé'),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${deck.newPerDay} nouv./jour · ${deck.reviewsPerDay} rév./jour',
                               ),
                             ],
                           ),
-                        ] else
-                          const Text('Désactivé'),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${deck.newPerDay} nouv./jour · ${deck.reviewsPerDay} rév./jour',
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              PopupMenuButton<String>(
+                                tooltip: 'Actions du paquet',
+                                onSelected: (action) =>
+                                    _onDeckAction(summary, decks, action),
+                                itemBuilder: (context) => const [
+                                  PopupMenuItem(
+                                    value: 'options',
+                                    child: Text('Réglages'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'practice',
+                                    child: Text('Révision ciblée'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'cards',
+                                    child: Text('Cartes'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'delete',
+                                    child: Text('Supprimer'),
+                                  ),
+                                ],
+                              ),
+                              Switch(
+                                value: deck.enabled,
+                                onChanged: (value) => _setEnabled(deck, value),
+                              ),
+                            ],
+                          ),
+                          onTap: canStudy ? () => _studyDeck(deck) : null,
                         ),
-                      ],
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        PopupMenuButton<String>(
-                          tooltip: 'Actions du paquet',
-                          onSelected: (action) =>
-                              _onDeckAction(summary, decks, action),
-                          itemBuilder: (context) => const [
-                            PopupMenuItem(
-                              value: 'options',
-                              child: Text('Réglages'),
-                            ),
-                            PopupMenuItem(
-                              value: 'practice',
-                              child: Text('Révision ciblée'),
-                            ),
-                            PopupMenuItem(
-                              value: 'cards',
-                              child: Text('Cartes'),
-                            ),
-                            PopupMenuItem(
-                              value: 'delete',
-                              child: Text('Supprimer'),
-                            ),
-                          ],
-                        ),
-                        Switch(
-                          value: deck.enabled,
-                          onChanged: (value) => _setEnabled(deck, value),
-                        ),
-                      ],
-                    ),
-                    onTap: canStudy ? () => _studyDeck(deck) : null,
-                  ),
+                      ),
+                    );
+                  },
                 ),
-              );
-            },
+              ),
+            ],
           );
         },
       ),
+    );
+  }
+}
+
+class _RegularityBanner extends StatelessWidget {
+  const _RegularityBanner({required this.regularity});
+
+  final Future<Regularity>? regularity;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Regularity>(
+      future: regularity,
+      builder: (context, snapshot) {
+        final value = snapshot.data;
+        if (value == null) return const SizedBox(height: 12);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+          child: RegularityCard(
+            regularity: value,
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const StatsPage()),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }

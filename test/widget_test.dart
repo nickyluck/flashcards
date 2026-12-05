@@ -44,9 +44,22 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.text('Démo'), findsOneWidget);
-    expect(find.textContaining('1 due aujourd\'hui'), findsOneWidget);
+    expect(find.textContaining('1 carte à étudier'), findsOneWidget);
     expect(find.textContaining('1 nouvelle'), findsWidgets);
-    await tester.tap(find.text('Démo'));
+    expect(find.text('Série en cours'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Actions du paquet'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Cartes'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Aucune carte dans ce paquet.'), findsNothing);
+    expect(find.textContaining('Bonjour'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(ListTile, 'Démo'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
@@ -57,6 +70,25 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.textContaining('Hello'), findsOneWidget);
+    await tester.tap(find.text('Encore'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.text('Session terminée'), findsNothing);
+    expect(find.text('Bonjour'), findsOneWidget);
+    await tester.tap(find.text('Afficher la réponse'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.textContaining('Hello'), findsOneWidget);
+    await tester.tap(find.text('Difficile'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Session terminée'), findsNothing);
+    expect(find.text('Bonjour'), findsOneWidget);
+
+    await tester.tap(find.text('Afficher la réponse'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
     await tester.tap(find.text('Bien'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));

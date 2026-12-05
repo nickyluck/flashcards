@@ -102,9 +102,7 @@ class _DeckCardsPageState extends State<DeckCardsPage> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  subtitle: Text(
-                    '${note.fieldNames.length} champ${note.fieldNames.length > 1 ? 's' : ''}',
-                  ),
+                  subtitle: Text(_noteSubtitle(note)),
                   trailing: IconButton(
                     tooltip: 'Supprimer',
                     onPressed: () => _delete(note),
@@ -118,6 +116,14 @@ class _DeckCardsPageState extends State<DeckCardsPage> {
         },
       ),
     );
+  }
+
+  String _noteSubtitle(DeckNote note) {
+    final fields =
+        '${note.fieldNames.length} champ${note.fieldNames.length > 1 ? 's' : ''}';
+    final place = note.deckName.split('::').last;
+    if (place == widget.deckName) return fields;
+    return '$place · $fields';
   }
 }
 
