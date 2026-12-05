@@ -360,6 +360,27 @@ void main() {
     expect(await db.select(db.reviewLogs).get(), hasLength(4));
   });
 
+  test('les cartes d\'un sous-paquet sont listées depuis le parent', () async {
+    final parent = await addDeck('Langues');
+    final child = await addDeck('Langues::Vocabulaire');
+    final noteId = await db
+        .into(db.notes)
+        .insert(
+          NotesCompanion.insert(
+            guid: 'mot',
+            noteTypeId: 1,
+            fieldsJson: '["chat","cat"]',
+          ),
+        );
+    await addCard(child, phase: 'new', dueMillis: 0, noteId: noteId);
+
+    final fromParent = await study.notesForDeck(parent);
+    expect(fromParent, hasLength(1));
+    expect(fromParent.single.deckName, 'Langues::Vocabulaire');
+    expect(fromParent.single.preview, 'Carte vide');
+    expect(await study.notesForDeck(child), hasLength(1));
+  });
+
   test('les statistiques comptent les résultats jour après jour', () async {
     final deckId = await addDeck('Sciences');
     final today = DateTime(2026, 6, 15, 12);

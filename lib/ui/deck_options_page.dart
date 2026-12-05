@@ -136,7 +136,7 @@ class _DeckOptionsPageState extends State<DeckOptionsPage> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Ces plafonds comptent les cartes de ce paquet. Chaque sous-paquet a les siens.',
+                    'Quand vous étudiez ce paquet, ces plafonds limitent ses cartes et celles de ses sous-paquets. Un sous-paquet peut imposer un plafond plus bas. Les cartes en apprentissage reviennent dans la session même une fois le plafond atteint.',
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 12),

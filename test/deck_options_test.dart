@@ -14,27 +14,35 @@ void main() {
 
   tearDown(() => db.close());
 
-  Future<int> addDeck(String name, {int newPerDay = 20, int reviewsPerDay = 200}) {
-    return db.into(db.decks).insert(
-      DecksCompanion.insert(
-        ankiId: name.hashCode,
-        name: name,
-        newPerDay: Value(newPerDay),
-        reviewsPerDay: Value(reviewsPerDay),
-      ),
-    );
+  Future<int> addDeck(
+    String name, {
+    int newPerDay = 20,
+    int reviewsPerDay = 200,
+  }) {
+    return db
+        .into(db.decks)
+        .insert(
+          DecksCompanion.insert(
+            ankiId: name.hashCode,
+            name: name,
+            newPerDay: Value(newPerDay),
+            reviewsPerDay: Value(reviewsPerDay),
+          ),
+        );
   }
 
-  Future<void> addCard(int deckId, {required String phase, int dueMillis = 0}) {
-    return db.into(db.cards).insert(
-      CardsCompanion.insert(
-        noteId: deckId,
-        deckId: deckId,
-        templateOrd: dueMillis,
-        phase: phase,
-        dueMillis: dueMillis,
-      ),
-    );
+  Future<int> addCard(int deckId, {required String phase, int dueMillis = 0}) {
+    return db
+        .into(db.cards)
+        .insert(
+          CardsCompanion.insert(
+            noteId: deckId,
+            deckId: deckId,
+            templateOrd: dueMillis,
+            phase: phase,
+            dueMillis: dueMillis,
+          ),
+        );
   }
 
   test('un sous-paquet désactivé sort de la file du parent', () async {
@@ -61,35 +69,138 @@ void main() {
     expect(await study.queue(rootDeckId: child, now: now), isEmpty);
   });
 
-  test('les limites du jour plafonnent les nouvelles cartes et les révisions', () async {
-    final deckId = await addDeck('Sciences', newPerDay: 1, reviewsPerDay: 1);
-    await addCard(deckId, phase: 'new', dueMillis: 1);
-    await addCard(deckId, phase: 'new', dueMillis: 2);
-    await addCard(deckId, phase: 'review', dueMillis: 3);
-    await addCard(deckId, phase: 'review', dueMillis: 4);
+  test(
+    'les limites du jour plafonnent les nouvelles cartes et les révisions',
+    () async {
+      final deckId = await addDeck('Sciences', newPerDay: 1, reviewsPerDay: 1);
+      await addCard(deckId, phase: 'new', dueMillis: 1);
+      await addCard(deckId, phase: 'new', dueMillis: 2);
+      await addCard(deckId, phase: 'review', dueMillis: 3);
+      await addCard(deckId, phase: 'review', dueMillis: 4);
+      final now = DateTime.utc(2026, 6, 1, 12);
+
+      final queue = await study.queue(rootDeckId: deckId, now: now);
+      expect(queue.where((card) => card.phase == 'new'), hasLength(1));
+      expect(queue.where((card) => card.phase == 'review'), hasLength(1));
+
+      await study.saveDeckOptions(
+        deckId: deckId,
+        enabled: true,
+        newPerDay: 0,
+        reviewsPerDay: 0,
+        desiredRetention: 0.8,
+        maxIntervalDays: 30,
+        learningMinutes: const [1, 10],
+        relearningMinutes: const [10],
+        resetWeights: true,
+      );
+      expect(await study.queue(rootDeckId: deckId, now: now), isEmpty);
+      final deck = await study.findDeck(deckId);
+      expect(deck!.desiredRetention, 0.8);
+      expect(deck.maxIntervalDays, 30);
+      expect(deck.fsrsWeights, isNull);
+      expect(parseStepMinutes('1 10'), [1, 10]);
+      expect(parseStepMinutes(''), isNull);
+    },
+  );
+
+  test('la limite du paquet étudié plafonne aussi ses sous-paquets', () async {
+    final parent = await addDeck('Langues', newPerDay: 2, reviewsPerDay: 1);
+    final child = await addDeck(
+      'Langues::Vocabulaire',
+      newPerDay: 20,
+      reviewsPerDay: 20,
+    );
     final now = DateTime.utc(2026, 6, 1, 12);
+    for (final due in [1, 2, 3]) {
+      await addCard(child, phase: 'new', dueMillis: due);
+    }
+    for (final due in [4, 5]) {
+      await addCard(child, phase: 'review', dueMillis: due);
+    }
+
+    final fromParent = await study.queue(rootDeckId: parent, now: now);
+    expect(fromParent.where((card) => card.phase == 'new'), hasLength(2));
+    expect(fromParent.where((card) => card.phase == 'review'), hasLength(1));
+
+    final fromChild = await study.queue(rootDeckId: child, now: now);
+    expect(fromChild.where((card) => card.phase == 'new'), hasLength(3));
+    expect(fromChild.where((card) => card.phase == 'review'), hasLength(2));
+
+    final home = await study.home(now);
+    final parentSummary = home.singleWhere((item) => item.deck.id == parent);
+    expect(parentSummary.news, 2);
+    expect(parentSummary.reviews, 1);
+    expect(parentSummary.dueNews, 3);
+    expect(parentSummary.dueReviews, 2);
+  });
+
+  test(
+    'un sous-paquet peut imposer un plafond plus bas que son parent',
+    () async {
+      final parent = await addDeck('Langues', newPerDay: 20, reviewsPerDay: 20);
+      final child = await addDeck(
+        'Langues::Vocabulaire',
+        newPerDay: 1,
+        reviewsPerDay: 1,
+      );
+      final now = DateTime.utc(2026, 6, 1, 12);
+      await addCard(child, phase: 'new', dueMillis: 1);
+      await addCard(child, phase: 'new', dueMillis: 2);
+      await addCard(child, phase: 'review', dueMillis: 3);
+      await addCard(child, phase: 'review', dueMillis: 4);
+
+      final queue = await study.queue(rootDeckId: parent, now: now);
+      expect(queue.where((card) => card.phase == 'new'), hasLength(1));
+      expect(queue.where((card) => card.phase == 'review'), hasLength(1));
+    },
+  );
+
+  test(
+    'les cartes déjà vues aujourd\'hui comptent dans le plafond du parent',
+    () async {
+      final parent = await addDeck('Langues', newPerDay: 2);
+      final child = await addDeck('Langues::Vocabulaire', newPerDay: 20);
+      final now = DateTime.utc(2026, 6, 1, 12);
+      final seen = await addCard(child, phase: 'learning', dueMillis: 1);
+      await addCard(child, phase: 'new', dueMillis: 2);
+      await addCard(child, phase: 'new', dueMillis: 3);
+      await db
+          .into(db.reviewLogs)
+          .insert(
+            ReviewLogsCompanion.insert(
+              cardId: seen,
+              deckId: child,
+              rating: 1,
+              reviewedAtMillis: now.millisecondsSinceEpoch,
+              introducedNew: true,
+              countedReview: false,
+              previousPhase: 'new',
+              previousDueMillis: 0,
+              previousStep: 0,
+              previousReps: 0,
+              previousLapses: 0,
+              previousNewPosition: 0,
+              previousSuspended: false,
+            ),
+          );
+
+      final queue = await study.queue(rootDeckId: parent, now: now);
+      expect(queue.where((card) => card.phase == 'new'), hasLength(1));
+    },
+  );
+
+  test('une carte en apprentissage attend son délai hors session', () async {
+    final deckId = await addDeck('Sciences');
+    final now = DateTime.utc(2026, 6, 1, 12);
+    final soon = now.add(const Duration(minutes: 10)).millisecondsSinceEpoch;
+    final overdue = now
+        .subtract(const Duration(minutes: 1))
+        .millisecondsSinceEpoch;
+    await addCard(deckId, phase: 'learning', dueMillis: soon);
+    await addCard(deckId, phase: 'relearning', dueMillis: overdue);
 
     final queue = await study.queue(rootDeckId: deckId, now: now);
-    expect(queue.where((card) => card.phase == 'new'), hasLength(1));
-    expect(queue.where((card) => card.phase == 'review'), hasLength(1));
-
-    await study.saveDeckOptions(
-      deckId: deckId,
-      enabled: true,
-      newPerDay: 0,
-      reviewsPerDay: 0,
-      desiredRetention: 0.8,
-      maxIntervalDays: 30,
-      learningMinutes: const [1, 10],
-      relearningMinutes: const [10],
-      resetWeights: true,
-    );
-    expect(await study.queue(rootDeckId: deckId, now: now), isEmpty);
-    final deck = await study.findDeck(deckId);
-    expect(deck!.desiredRetention, 0.8);
-    expect(deck.maxIntervalDays, 30);
-    expect(deck.fsrsWeights, isNull);
-    expect(parseStepMinutes('1 10'), [1, 10]);
-    expect(parseStepMinutes(''), isNull);
+    expect(queue.map((card) => card.dueMillis), [overdue]);
   });
 }
