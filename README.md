@@ -11,7 +11,7 @@ flutter run
 
 ## Fichiers Android et iPhone
 
-Avant chaque nouveau fichier, augmentez le nombre après `+` dans `version` de `pubspec.yaml` (par exemple `1.1.0+3`). Android refuse de remplacer l'application déjà installée si ce numéro n'a pas changé.
+Récupérez d'abord le code à jour avec `git pull`. Le numéro d'installation est la ligne `version:` de `pubspec.yaml`, à la racine du projet. Aujourd'hui elle vaut `1.1.0+3` : `1.1.0` est le nom affiché, `3` est le nombre après `+`. Android ne remplace l'application déjà installée que si ce nombre est plus grand que celui du téléphone. S'il refuse le fichier, passez à `1.1.0+4`, puis `+5`, et ainsi de suite.
 
 Android, depuis la racine du projet :
 
