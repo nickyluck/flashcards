@@ -234,8 +234,9 @@ class ApkgImporter {
         ),
       );
     }
-    // Limits, FSRS options and the enabled flag belong to the app after the
-    // first import. A later import refreshes cards without resetting them.
+    // Limits, FSRS options, the enabled flag and the random order belong to
+    // the app after the first import. A later import refreshes cards without
+    // resetting them.
     await (db.update(db.decks)..where((row) => row.id.equals(existing.id))).write(
       DecksCompanion(ankiId: Value(deck.id)),
     );

@@ -106,6 +106,7 @@ void main() {
       maxIntervalDays: 120,
       learningMinutes: const [2, 15],
       relearningMinutes: const [20],
+      randomOrder: true,
     );
     await importBytes(bytes);
     final kept = (await db.select(db.decks).get()).single;
@@ -114,5 +115,6 @@ void main() {
     expect(kept.reviewsPerDay, 15);
     expect(kept.desiredRetention, 0.85);
     expect(kept.maxIntervalDays, 120);
+    expect(kept.randomOrder, isTrue);
   });
 }

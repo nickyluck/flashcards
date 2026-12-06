@@ -18,6 +18,7 @@ void main() {
         learningStepsMinutes: '[1.0,10.0]',
         relearningStepsMinutes: '[10.0]',
         enabled: true,
+        randomOrder: false,
       ),
       news: 0,
       learning: 0,

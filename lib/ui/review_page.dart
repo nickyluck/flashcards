@@ -2,6 +2,7 @@ import 'package:flashcards/data/import/anki_schedule.dart';
 import 'package:flashcards/review/study_service.dart';
 import 'package:flashcards/ui/card_surface.dart';
 import 'package:flashcards/ui/library_scope.dart';
+import 'package:flutter/services.dart';
 import 'package:fsrs_dart/fsrs_dart.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -34,6 +35,9 @@ class _ReviewPageState extends State<ReviewPage> {
   var _undoReady = false;
   var _started = false;
   final _repeatIds = <int>[];
+  final _ratings = <FsrsRating>[];
+  Regularity? _regularity;
+  var _generation = 0;
   _RepeatUndo? _repeatUndo;
 
   @override
@@ -48,13 +52,12 @@ class _ReviewPageState extends State<ReviewPage> {
     }
   }
 
-  Future<void> _reload({bool keepUndo = false}) async {
+  Future<void> _reload({bool keepUndo = false, bool showLoading = true}) async {
     final practice = widget.practice;
     setState(() {
-      _loading = true;
+      if (showLoading) _loading = true;
+      _busy = true;
       _error = null;
-      _revealed = false;
-      _preview = null;
       if (!keepUndo) {
         _undoReady = false;
         _undoCard = null;
@@ -71,11 +74,7 @@ class _ReviewPageState extends State<ReviewPage> {
               source: practice.source,
               limit: practice.limit,
             );
-      final contents = <CardContent>[];
-      for (final row in rows) {
-        final content = await _study.contentFor(row);
-        if (content != null) contents.add(content);
-      }
+      final contents = await _study.contentsFor(rows);
       final repeated = <int, CardContent>{};
       if (practice == null) {
         for (final id in _repeatIds) {
@@ -93,19 +92,27 @@ class _ReviewPageState extends State<ReviewPage> {
           ..clear()
           ..addAll(alive);
       }
+      final queue = practice == null
+          ? appendSessionRepeats(
+              scheduled: contents,
+              repeatIds: _repeatIds,
+              idOf: (item) => item.card.id,
+              available: repeated,
+            )
+          : contents;
+      final regularity = queue.isEmpty
+          ? await _study.regularity(now: DateTime.now())
+          : _regularity;
       if (!mounted) return;
       setState(() {
-        _queue = practice == null
-            ? appendSessionRepeats(
-                scheduled: contents,
-                repeatIds: _repeatIds,
-                idOf: (item) => item.card.id,
-                available: repeated,
-              )
-            : contents;
+        _queue = queue;
         _due = due;
+        _regularity = regularity;
+        _revealed = false;
+        _preview = null;
         _loading = false;
         _busy = false;
+        _generation++;
       });
     } on Object catch (error) {
       if (!mounted) return;
@@ -161,8 +168,25 @@ class _ReviewPageState extends State<ReviewPage> {
           wasRepeating: wasRepeating,
           rating: rating,
         );
-        setState(() => _undoReady = true);
-        await _reload(keepUndo: true);
+        _ratings.add(rating);
+        _undoReady = true;
+        HapticFeedback.lightImpact();
+        final rest = _queue.sublist(1);
+        if (repeat) {
+          final refreshed = await _study.contentById(current.card.id);
+          if (!mounted) return;
+          final next = refreshed ?? current;
+          _showLocal([
+            ...rest.where((item) => item.card.id != next.card.id),
+            next,
+          ]);
+          return;
+        }
+        if (rest.isEmpty) {
+          await _reload(keepUndo: true, showLoading: false);
+          return;
+        }
+        _showLocal(rest);
         return;
       }
       await _study.answerPractice(
@@ -182,14 +206,25 @@ class _ReviewPageState extends State<ReviewPage> {
       if (!mounted) return;
       final rest = _queue.sublist(1);
       final next = refreshed ?? current;
+      final queue = repeat
+          ? [...rest.where((item) => item.card.id != next.card.id), next]
+          : rest;
+      _ratings.add(rating);
+      HapticFeedback.lightImpact();
+      final regularity = queue.isEmpty
+          ? await _study.regularity(now: DateTime.now())
+          : _regularity;
+      if (!mounted) return;
       setState(() {
         _undoCard = current;
         _undoReady = practice.persist;
-        _queue = repeat ? [...rest, next] : rest;
+        _queue = queue;
         _due = due;
+        _regularity = regularity;
         _revealed = false;
         _preview = null;
         _busy = false;
+        _generation++;
       });
     } on Object catch (error) {
       if (!mounted) return;
@@ -216,6 +251,7 @@ class _ReviewPageState extends State<ReviewPage> {
         });
         return;
       }
+      if (_ratings.isNotEmpty) _ratings.removeLast();
       final due = await _study.dueCounts(
         rootDeckId: widget.deckId,
         now: DateTime.now(),
@@ -232,6 +268,7 @@ class _ReviewPageState extends State<ReviewPage> {
         _preview = null;
         _due = due;
         _busy = false;
+        _generation++;
       });
       return;
     }
@@ -242,9 +279,22 @@ class _ReviewPageState extends State<ReviewPage> {
       setState(() => _busy = false);
       return;
     }
+    if (_ratings.isNotEmpty) _ratings.removeLast();
     _restoreRepeat();
-    setState(() => _undoReady = false);
-    await _reload();
+    _undoReady = false;
+    await _reload(showLoading: false);
+  }
+
+  void _showLocal(List<CardContent> queue) {
+    setState(() {
+      _queue = queue;
+      _undoReady = true;
+      _revealed = false;
+      _preview = null;
+      _busy = false;
+      _loading = false;
+      _generation++;
+    });
   }
 
   void _restoreRepeat() {
@@ -302,13 +352,35 @@ class _ReviewPageState extends State<ReviewPage> {
               ),
               const SizedBox(height: 8),
               Text(
-                widget.practice != null
+                widget.practice != null && _ratings.isEmpty
                     ? 'Aucune carte ne correspond à cette révision.'
                     : blocked
                     ? 'Il reste $waiting carte${waiting > 1 ? 's' : ''} en attente. Le plafond du jour est atteint.'
-                    : 'Rien à réviser pour le moment.',
+                    : _ratings.isEmpty
+                    ? 'Rien à réviser pour le moment.'
+                    : _notedLabel(_ratings.length),
                 textAlign: TextAlign.center,
               ),
+              if (_ratings.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(sessionRatingLine(_ratings), textAlign: TextAlign.center),
+              ],
+              if (_regularity != null && (_ratings.isNotEmpty || blocked)) ...[
+                const SizedBox(height: 12),
+                Text(
+                  sessionStreakLine(_regularity!, blocked: blocked),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+              if (widget.practice != null &&
+                  !widget.practice!.persist &&
+                  _ratings.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'Révision libre : ces réponses ne sont pas enregistrées.',
+                  textAlign: TextAlign.center,
+                ),
+              ],
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(),
@@ -343,13 +415,23 @@ class _ReviewPageState extends State<ReviewPage> {
           ),
         ),
         Expanded(
-          child: CardSurface(
-            html: side.html,
-            plain: side.plain,
-            sounds: side.sounds,
-            css: current.rendered.css,
-            webDir: library.webDir,
-            mediaDir: library.mediaDir,
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            layoutBuilder: (currentChild, previousChildren) {
+              return Stack(
+                fit: StackFit.expand,
+                children: [...previousChildren, ?currentChild],
+              );
+            },
+            child: CardSurface(
+              key: ValueKey(_generation),
+              html: side.html,
+              plain: side.plain,
+              sounds: side.sounds,
+              css: current.rendered.css,
+              webDir: library.webDir,
+              mediaDir: library.mediaDir,
+            ),
           ),
         ),
         SafeArea(
@@ -437,6 +519,38 @@ class _ReviewPageState extends State<ReviewPage> {
       ),
     );
   }
+}
+
+String _notedLabel(int count) {
+  return count == 1 ? '1 carte notée' : '$count cartes notées';
+}
+
+String sessionRatingLine(List<FsrsRating> ratings) {
+  int count(FsrsRating rating) =>
+      ratings.where((item) => item == rating).length;
+  final again = count(FsrsRating.again);
+  final hard = count(FsrsRating.hard);
+  final good = count(FsrsRating.good);
+  final easy = count(FsrsRating.easy);
+  return '$again Encore · $hard Difficile · $good Bien · $easy Facile';
+}
+
+/// Lancée si la journée compte et que la série commence, conservée si elle
+/// continue, ou encore à faire quand le plafond bloque avant toute révision.
+String sessionStreakLine(Regularity regularity, {required bool blocked}) {
+  if (regularity.studiedToday) {
+    if (regularity.streak <= 1) {
+      return 'Série lancée : 1 jour d\'affilée';
+    }
+    return 'Série conservée : ${regularity.streak} jours d\'affilée';
+  }
+  if (blocked) {
+    return 'La limite du jour est atteinte avant la série d\'aujourd\'hui.';
+  }
+  if (regularity.streak > 0) {
+    return 'Révisez aujourd\'hui pour garder la série';
+  }
+  return 'Révisez pour lancer la série';
 }
 
 class _RepeatUndo {

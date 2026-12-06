@@ -387,7 +387,7 @@ FsrsCard cardToFsrs(MappedSchedule schedule, {required int? id}) {
 }
 
 String formatInterval(Duration interval) {
-  if (interval.inSeconds < 60) return '<1 min';
+  if (interval.inSeconds < 60) return 'moins d’1 min';
   if (interval.inMinutes < 60) return '${interval.inMinutes} min';
   if (interval.inHours < 24) return '${interval.inHours} h';
   final days = interval.inHours / 24;

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:drift/drift.dart' hide isNull;
 import 'package:flashcards/data/db/database.dart';
 import 'package:flashcards/review/study_service.dart';
@@ -202,5 +204,138 @@ void main() {
 
     final queue = await study.queue(rootDeckId: deckId, now: now);
     expect(queue.map((card) => card.dueMillis), [overdue]);
+  });
+
+  test('l\'ordre aléatoire mélange chaque groupe avant le plafond', () async {
+    final deckId = await addDeck('Sciences', newPerDay: 20, reviewsPerDay: 20);
+    final now = DateTime.utc(2026, 6, 1, 12);
+    final overdue = now
+        .subtract(const Duration(minutes: 1))
+        .millisecondsSinceEpoch;
+    await db
+        .into(db.cards)
+        .insert(
+          CardsCompanion.insert(
+            noteId: 1,
+            deckId: deckId,
+            templateOrd: 0,
+            phase: 'learning',
+            dueMillis: overdue,
+          ),
+        );
+    await db
+        .into(db.cards)
+        .insert(
+          CardsCompanion.insert(
+            noteId: 2,
+            deckId: deckId,
+            templateOrd: 0,
+            phase: 'review',
+            dueMillis: 20,
+          ),
+        );
+    await db
+        .into(db.cards)
+        .insert(
+          CardsCompanion.insert(
+            noteId: 3,
+            deckId: deckId,
+            templateOrd: 0,
+            phase: 'review',
+            dueMillis: 10,
+          ),
+        );
+    for (final position in [1, 2, 3]) {
+      await db
+          .into(db.cards)
+          .insert(
+            CardsCompanion.insert(
+              noteId: 10 + position,
+              deckId: deckId,
+              templateOrd: 0,
+              phase: 'new',
+              dueMillis: 0,
+              newPosition: Value(position),
+            ),
+          );
+    }
+
+    final steady = await study.queue(
+      rootDeckId: deckId,
+      now: now,
+      random: math.Random(1),
+    );
+    expect(steady.map((card) => card.phase), [
+      'learning',
+      'review',
+      'review',
+      'new',
+      'new',
+      'new',
+    ]);
+    expect(
+      steady
+          .where((card) => card.phase == 'review')
+          .map((card) => card.dueMillis),
+      [10, 20],
+    );
+    expect(
+      steady
+          .where((card) => card.phase == 'new')
+          .map((card) => card.newPosition),
+      [1, 2, 3],
+    );
+
+    await study.saveDeckOptions(
+      deckId: deckId,
+      enabled: true,
+      newPerDay: 20,
+      reviewsPerDay: 20,
+      desiredRetention: 0.9,
+      maxIntervalDays: 36500,
+      learningMinutes: const [1, 10],
+      relearningMinutes: const [10],
+      randomOrder: true,
+    );
+
+    final shuffled = await study.queue(
+      rootDeckId: deckId,
+      now: now,
+      random: math.Random(1),
+    );
+    expect(shuffled.map((card) => card.phase), [
+      'learning',
+      'review',
+      'review',
+      'new',
+      'new',
+      'new',
+    ]);
+    expect(
+      shuffled
+          .where((card) => card.phase == 'new')
+          .map((card) => card.newPosition),
+      isNot([1, 2, 3]),
+    );
+
+    await study.saveDeckOptions(
+      deckId: deckId,
+      enabled: true,
+      newPerDay: 1,
+      reviewsPerDay: 20,
+      desiredRetention: 0.9,
+      maxIntervalDays: 36500,
+      learningMinutes: const [1, 10],
+      relearningMinutes: const [10],
+      randomOrder: true,
+    );
+    final capped = await study.queue(
+      rootDeckId: deckId,
+      now: now,
+      random: math.Random(1),
+    );
+    final cappedNew = capped.where((card) => card.phase == 'new').toList();
+    expect(cappedNew, hasLength(1));
+    expect(cappedNew.single.newPosition, isNot(1));
   });
 }
