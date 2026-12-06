@@ -11,16 +11,19 @@ flutter run
 
 ## Fichiers Android et iPhone
 
-Récupérez d'abord le code à jour avec `git pull`. Le numéro d'installation est la ligne `version:` de `pubspec.yaml`, à la racine du projet. Aujourd'hui elle vaut `1.1.0+3` : `1.1.0` est le nom affiché, `3` est le nombre après `+`. Android ne remplace l'application déjà installée que si ce nombre est plus grand que celui du téléphone. S'il refuse le fichier, passez à `1.1.0+4`, puis `+5`, et ainsi de suite.
+La bonne application affiche **Paquets · 1.1.0+4** en haut de l'écran d'accueil. **Paquets · 1.1.0** est une version précédente.
 
-Android, depuis la racine du projet :
+Sur le téléphone, désinstallez Cartes avant d'installer le nouveau fichier. Android refuse souvent de remplacer l'application, parce que le fichier est signé avec la clé de l'ordinateur qui l'a construit.
+
+Depuis la racine du projet, après `git pull` :
 
 ```bash
+flutter clean
 flutter pub get
 flutter build apk --release
 ```
 
-Le fichier est `build/app/outputs/flutter-apk/app-release.apk`. Il est signé avec la clé de débogage du projet, ce qui suffit pour l'installer sur un téléphone.
+Le fichier à installer est `build/app/outputs/flutter-apk/app-release.apk`. Le dépôt publie aussi ce fichier dans l'onglet Actions, sous le nom `cartes-android`, à chaque envoi sur `main`.
 
 iPhone, sur un Mac avec Xcode :
 
