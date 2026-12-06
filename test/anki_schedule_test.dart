@@ -163,4 +163,11 @@ void main() {
     expect(mapped.stability, isNotNull);
     expect(mapped.difficulty, isNotNull);
   });
+
+  test('les intervalles courts sont en français', () {
+    expect(formatInterval(const Duration(seconds: 30)), 'moins d’1 min');
+    expect(formatInterval(const Duration(minutes: 8)), '8 min');
+    expect(formatInterval(const Duration(hours: 5)), '5 h');
+    expect(formatInterval(const Duration(days: 3)), '3 j');
+  });
 }

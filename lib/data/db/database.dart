@@ -19,7 +19,8 @@ class Decks extends Table {
 
   IntColumn get reviewsPerDay => integer().withDefault(const Constant(200))();
 
-  IntColumn get maxIntervalDays => integer().withDefault(const Constant(36500))();
+  IntColumn get maxIntervalDays =>
+      integer().withDefault(const Constant(36500))();
 
   TextColumn get learningStepsMinutes =>
       text().withDefault(const Constant('[1.0,10.0]'))();
@@ -28,6 +29,8 @@ class Decks extends Table {
       text().withDefault(const Constant('[10.0]'))();
 
   BoolColumn get enabled => boolean().withDefault(const Constant(true))();
+
+  BoolColumn get randomOrder => boolean().withDefault(const Constant(false))();
 }
 
 @DataClassName('NoteTypeRow')
@@ -58,6 +61,7 @@ class Notes extends Table {
   TextColumn get tags => text().withDefault(const Constant(''))();
 }
 
+@TableIndex(name: 'cards_deck_due', columns: {#deckId, #dueMillis})
 @DataClassName('CardRow')
 class Cards extends Table {
   IntColumn get id => integer().autoIncrement()();
@@ -99,6 +103,10 @@ class Cards extends Table {
   ];
 }
 
+@TableIndex(
+  name: 'review_logs_reviewed_deck',
+  columns: {#reviewedAtMillis, #deckId},
+)
 @DataClassName('ReviewLogRow')
 class ReviewLogs extends Table {
   IntColumn get id => integer().autoIncrement()();
@@ -145,13 +153,22 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.memory() : super(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
       if (from < 2) {
         await migrator.addColumn(decks, decks.enabled);
+      }
+      if (from < 3) {
+        await migrator.addColumn(decks, decks.randomOrder);
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS cards_deck_due ON cards (deck_id, due_millis)',
+        );
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS review_logs_reviewed_deck ON review_logs (reviewed_at_millis, deck_id)',
+        );
       }
     },
   );

@@ -25,6 +25,7 @@ class _DeckOptionsPageState extends State<DeckOptionsPage> {
   var _loading = true;
   var _saving = false;
   var _enabled = true;
+  var _randomOrder = false;
   var _retention = 0.9;
   var _customWeights = false;
   var _resetWeights = false;
@@ -68,6 +69,7 @@ class _DeckOptionsPageState extends State<DeckOptionsPage> {
     setState(() {
       _deck = deck;
       _enabled = deck.enabled;
+      _randomOrder = deck.randomOrder;
       _retention = _snapRetention(deck.desiredRetention);
       _customWeights = deck.fsrsWeights != null && deck.fsrsWeights!.isNotEmpty;
       _loading = false;
@@ -82,19 +84,28 @@ class _DeckOptionsPageState extends State<DeckOptionsPage> {
     final relearning = parseStepMinutes(_relearningSteps.text);
     if (learning == null || relearning == null) return;
     setState(() => _saving = true);
-    await _study.saveDeckOptions(
-      deckId: deck.id,
-      enabled: _enabled,
-      newPerDay: int.parse(_newPerDay.text.trim()),
-      reviewsPerDay: int.parse(_reviewsPerDay.text.trim()),
-      desiredRetention: _retention,
-      maxIntervalDays: int.parse(_maxInterval.text.trim()),
-      learningMinutes: learning,
-      relearningMinutes: relearning,
-      resetWeights: _resetWeights,
-    );
-    if (!mounted) return;
-    Navigator.of(context).pop(true);
+    try {
+      await _study.saveDeckOptions(
+        deckId: deck.id,
+        enabled: _enabled,
+        newPerDay: int.parse(_newPerDay.text.trim()),
+        reviewsPerDay: int.parse(_reviewsPerDay.text.trim()),
+        desiredRetention: _retention,
+        maxIntervalDays: int.parse(_maxInterval.text.trim()),
+        learningMinutes: learning,
+        relearningMinutes: relearning,
+        resetWeights: _resetWeights,
+        randomOrder: _randomOrder,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Enregistrement impossible.\n$error')),
+      );
+    }
   }
 
   @override
@@ -128,6 +139,15 @@ class _DeckOptionsPageState extends State<DeckOptionsPage> {
                     ),
                     value: _enabled,
                     onChanged: (value) => setState(() => _enabled = value),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Ordre aléatoire'),
+                    subtitle: const Text(
+                      'Les cartes en apprentissage restent en premier, puis les révisions, puis les nouvelles. Dans chaque groupe, l\'ordre change à chaque session, et le plafond du jour peut retenir d\'autres cartes.',
+                    ),
+                    value: _randomOrder,
+                    onChanged: (value) => setState(() => _randomOrder = value),
                   ),
                   const SizedBox(height: 8),
                   Text(

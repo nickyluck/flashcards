@@ -138,6 +138,21 @@ class $DecksTable extends Decks with TableInfo<$DecksTable, DeckRow> {
     ),
     defaultValue: const Constant(true),
   );
+  static const VerificationMeta _randomOrderMeta = const VerificationMeta(
+    'randomOrder',
+  );
+  @override
+  late final GeneratedColumn<bool> randomOrder = GeneratedColumn<bool>(
+    'random_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("random_order" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -151,6 +166,7 @@ class $DecksTable extends Decks with TableInfo<$DecksTable, DeckRow> {
     learningStepsMinutes,
     relearningStepsMinutes,
     enabled,
+    randomOrder,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -249,6 +265,15 @@ class $DecksTable extends Decks with TableInfo<$DecksTable, DeckRow> {
         enabled.isAcceptableOrUnknown(data['enabled']!, _enabledMeta),
       );
     }
+    if (data.containsKey('random_order')) {
+      context.handle(
+        _randomOrderMeta,
+        randomOrder.isAcceptableOrUnknown(
+          data['random_order']!,
+          _randomOrderMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -302,6 +327,10 @@ class $DecksTable extends Decks with TableInfo<$DecksTable, DeckRow> {
         DriftSqlType.bool,
         data['${effectivePrefix}enabled'],
       )!,
+      randomOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}random_order'],
+      )!,
     );
   }
 
@@ -323,6 +352,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
   final String learningStepsMinutes;
   final String relearningStepsMinutes;
   final bool enabled;
+  final bool randomOrder;
   const DeckRow({
     required this.id,
     required this.ankiId,
@@ -335,6 +365,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
     required this.learningStepsMinutes,
     required this.relearningStepsMinutes,
     required this.enabled,
+    required this.randomOrder,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -352,6 +383,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
     map['learning_steps_minutes'] = Variable<String>(learningStepsMinutes);
     map['relearning_steps_minutes'] = Variable<String>(relearningStepsMinutes);
     map['enabled'] = Variable<bool>(enabled);
+    map['random_order'] = Variable<bool>(randomOrder);
     return map;
   }
 
@@ -370,6 +402,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
       learningStepsMinutes: Value(learningStepsMinutes),
       relearningStepsMinutes: Value(relearningStepsMinutes),
       enabled: Value(enabled),
+      randomOrder: Value(randomOrder),
     );
   }
 
@@ -394,6 +427,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
         json['relearningStepsMinutes'],
       ),
       enabled: serializer.fromJson<bool>(json['enabled']),
+      randomOrder: serializer.fromJson<bool>(json['randomOrder']),
     );
   }
   @override
@@ -413,6 +447,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
         relearningStepsMinutes,
       ),
       'enabled': serializer.toJson<bool>(enabled),
+      'randomOrder': serializer.toJson<bool>(randomOrder),
     };
   }
 
@@ -428,6 +463,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
     String? learningStepsMinutes,
     String? relearningStepsMinutes,
     bool? enabled,
+    bool? randomOrder,
   }) => DeckRow(
     id: id ?? this.id,
     ankiId: ankiId ?? this.ankiId,
@@ -441,6 +477,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
     relearningStepsMinutes:
         relearningStepsMinutes ?? this.relearningStepsMinutes,
     enabled: enabled ?? this.enabled,
+    randomOrder: randomOrder ?? this.randomOrder,
   );
   DeckRow copyWithCompanion(DecksCompanion data) {
     return DeckRow(
@@ -467,6 +504,9 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
           ? data.relearningStepsMinutes.value
           : this.relearningStepsMinutes,
       enabled: data.enabled.present ? data.enabled.value : this.enabled,
+      randomOrder: data.randomOrder.present
+          ? data.randomOrder.value
+          : this.randomOrder,
     );
   }
 
@@ -483,7 +523,8 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
           ..write('maxIntervalDays: $maxIntervalDays, ')
           ..write('learningStepsMinutes: $learningStepsMinutes, ')
           ..write('relearningStepsMinutes: $relearningStepsMinutes, ')
-          ..write('enabled: $enabled')
+          ..write('enabled: $enabled, ')
+          ..write('randomOrder: $randomOrder')
           ..write(')'))
         .toString();
   }
@@ -501,6 +542,7 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
     learningStepsMinutes,
     relearningStepsMinutes,
     enabled,
+    randomOrder,
   );
   @override
   bool operator ==(Object other) =>
@@ -516,7 +558,8 @@ class DeckRow extends DataClass implements Insertable<DeckRow> {
           other.maxIntervalDays == this.maxIntervalDays &&
           other.learningStepsMinutes == this.learningStepsMinutes &&
           other.relearningStepsMinutes == this.relearningStepsMinutes &&
-          other.enabled == this.enabled);
+          other.enabled == this.enabled &&
+          other.randomOrder == this.randomOrder);
 }
 
 class DecksCompanion extends UpdateCompanion<DeckRow> {
@@ -531,6 +574,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
   final Value<String> learningStepsMinutes;
   final Value<String> relearningStepsMinutes;
   final Value<bool> enabled;
+  final Value<bool> randomOrder;
   const DecksCompanion({
     this.id = const Value.absent(),
     this.ankiId = const Value.absent(),
@@ -543,6 +587,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
     this.learningStepsMinutes = const Value.absent(),
     this.relearningStepsMinutes = const Value.absent(),
     this.enabled = const Value.absent(),
+    this.randomOrder = const Value.absent(),
   });
   DecksCompanion.insert({
     this.id = const Value.absent(),
@@ -556,6 +601,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
     this.learningStepsMinutes = const Value.absent(),
     this.relearningStepsMinutes = const Value.absent(),
     this.enabled = const Value.absent(),
+    this.randomOrder = const Value.absent(),
   }) : ankiId = Value(ankiId),
        name = Value(name);
   static Insertable<DeckRow> custom({
@@ -570,6 +616,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
     Expression<String>? learningStepsMinutes,
     Expression<String>? relearningStepsMinutes,
     Expression<bool>? enabled,
+    Expression<bool>? randomOrder,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -585,6 +632,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
       if (relearningStepsMinutes != null)
         'relearning_steps_minutes': relearningStepsMinutes,
       if (enabled != null) 'enabled': enabled,
+      if (randomOrder != null) 'random_order': randomOrder,
     });
   }
 
@@ -600,6 +648,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
     Value<String>? learningStepsMinutes,
     Value<String>? relearningStepsMinutes,
     Value<bool>? enabled,
+    Value<bool>? randomOrder,
   }) {
     return DecksCompanion(
       id: id ?? this.id,
@@ -614,6 +663,7 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
       relearningStepsMinutes:
           relearningStepsMinutes ?? this.relearningStepsMinutes,
       enabled: enabled ?? this.enabled,
+      randomOrder: randomOrder ?? this.randomOrder,
     );
   }
 
@@ -657,6 +707,9 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
     if (enabled.present) {
       map['enabled'] = Variable<bool>(enabled.value);
     }
+    if (randomOrder.present) {
+      map['random_order'] = Variable<bool>(randomOrder.value);
+    }
     return map;
   }
 
@@ -673,7 +726,8 @@ class DecksCompanion extends UpdateCompanion<DeckRow> {
           ..write('maxIntervalDays: $maxIntervalDays, ')
           ..write('learningStepsMinutes: $learningStepsMinutes, ')
           ..write('relearningStepsMinutes: $relearningStepsMinutes, ')
-          ..write('enabled: $enabled')
+          ..write('enabled: $enabled, ')
+          ..write('randomOrder: $randomOrder')
           ..write(')'))
         .toString();
   }
@@ -3441,6 +3495,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $NotesTable notes = $NotesTable(this);
   late final $CardsTable cards = $CardsTable(this);
   late final $ReviewLogsTable reviewLogs = $ReviewLogsTable(this);
+  late final Index cardsDeckDue = Index(
+    'cards_deck_due',
+    'CREATE INDEX cards_deck_due ON cards (deck_id, due_millis)',
+  );
+  late final Index reviewLogsReviewedDeck = Index(
+    'review_logs_reviewed_deck',
+    'CREATE INDEX review_logs_reviewed_deck ON review_logs (reviewed_at_millis, deck_id)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -3451,6 +3513,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     notes,
     cards,
     reviewLogs,
+    cardsDeckDue,
+    reviewLogsReviewedDeck,
   ];
 }
 
@@ -3466,6 +3530,7 @@ typedef $$DecksTableCreateCompanionBuilder = DecksCompanion Function({
   Value<String> learningStepsMinutes,
   Value<String> relearningStepsMinutes,
   Value<bool> enabled,
+  Value<bool> randomOrder,
 });
 typedef $$DecksTableUpdateCompanionBuilder = DecksCompanion Function({
   Value<int> id,
@@ -3479,6 +3544,7 @@ typedef $$DecksTableUpdateCompanionBuilder = DecksCompanion Function({
   Value<String> learningStepsMinutes,
   Value<String> relearningStepsMinutes,
   Value<bool> enabled,
+  Value<bool> randomOrder,
 });
 
 class $$DecksTableFilterComposer extends Composer<_$AppDatabase, $DecksTable> {
@@ -3541,6 +3607,11 @@ class $$DecksTableFilterComposer extends Composer<_$AppDatabase, $DecksTable> {
 
   ColumnFilters<bool> get enabled => $composableBuilder(
     column: $table.enabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get randomOrder => $composableBuilder(
+    column: $table.randomOrder,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -3608,6 +3679,11 @@ class $$DecksTableOrderingComposer
     column: $table.enabled,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get randomOrder => $composableBuilder(
+    column: $table.randomOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$DecksTableAnnotationComposer
@@ -3663,6 +3739,11 @@ class $$DecksTableAnnotationComposer
 
   GeneratedColumn<bool> get enabled =>
       $composableBuilder(column: $table.enabled, builder: (column) => column);
+
+  GeneratedColumn<bool> get randomOrder => $composableBuilder(
+    column: $table.randomOrder,
+    builder: (column) => column,
+  );
 }
 
 class $$DecksTableTableManager
@@ -3704,6 +3785,7 @@ class $$DecksTableTableManager
                 Value<String> learningStepsMinutes = const Value.absent(),
                 Value<String> relearningStepsMinutes = const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
+                Value<bool> randomOrder = const Value.absent(),
               }) => DecksCompanion(
                 id: id,
                 ankiId: ankiId,
@@ -3716,6 +3798,7 @@ class $$DecksTableTableManager
                 learningStepsMinutes: learningStepsMinutes,
                 relearningStepsMinutes: relearningStepsMinutes,
                 enabled: enabled,
+                randomOrder: randomOrder,
               ),
           createCompanionCallback:
               ({
@@ -3730,6 +3813,7 @@ class $$DecksTableTableManager
                 Value<String> learningStepsMinutes = const Value.absent(),
                 Value<String> relearningStepsMinutes = const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
+                Value<bool> randomOrder = const Value.absent(),
               }) => DecksCompanion.insert(
                 id: id,
                 ankiId: ankiId,
@@ -3742,6 +3826,7 @@ class $$DecksTableTableManager
                 learningStepsMinutes: learningStepsMinutes,
                 relearningStepsMinutes: relearningStepsMinutes,
                 enabled: enabled,
+                randomOrder: randomOrder,
               ),
           withReferenceMapper: (p0) => p0
               .map(

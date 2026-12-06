@@ -186,10 +186,10 @@ class StudyService {
 
   Future<List<DeckSummary>> home(DateTime now) async {
     final decks = await _decks();
-    final cards = await db.select(db.cards).get();
     final usage = await _usageSince(startOfLocalDay(now));
+    final counts = await _directCounts(now);
     final summaries = [
-      for (final deck in decks) _summarize(deck, decks, cards, usage, now),
+      for (final deck in decks) _summarizeCounts(deck, decks, counts, usage),
     ];
     summaries.sort((a, b) => a.deck.name.compareTo(b.deck.name));
     return summaries;
@@ -198,6 +198,7 @@ class StudyService {
   Future<List<CardRow>> queue({
     required int rootDeckId,
     required DateTime now,
+    math.Random? random,
   }) async {
     final decks = await _decks();
     final root = decks.where((deck) => deck.id == rootDeckId).firstOrNull;
@@ -209,21 +210,44 @@ class StudyService {
       db.cards,
     )..where((row) => row.deckId.isIn(ids))).get();
     final usage = await _usageSince(startOfLocalDay(now));
-    return _buildQueue(root, family, cards, usage, now, decks);
+    final order = root.randomOrder ? (random ?? math.Random()) : null;
+    return _buildQueue(root, family, cards, usage, now, decks, order);
   }
 
   Future<CardContent?> contentFor(CardRow card) async {
-    final note = await (db.select(
-      db.notes,
-    )..where((row) => row.id.equals(card.noteId))).getSingleOrNull();
-    if (note == null) return null;
-    final type = await (db.select(
-      db.noteTypes,
-    )..where((row) => row.id.equals(note.noteTypeId))).getSingleOrNull();
-    final deck = await (db.select(
-      db.decks,
-    )..where((row) => row.id.equals(card.deckId))).getSingleOrNull();
-    if (type == null || deck == null) return null;
+    final contents = await contentsFor([card]);
+    return contents.firstOrNull;
+  }
+
+  /// Charge le rendu de [cards] en une jointure notes / types / paquets.
+  Future<List<CardContent>> contentsFor(List<CardRow> cards) async {
+    if (cards.isEmpty) return const [];
+    final ids = cards.map((card) => card.id).toList();
+    final rows = await (db.select(db.cards).join([
+      innerJoin(db.notes, db.notes.id.equalsExp(db.cards.noteId)),
+      innerJoin(db.noteTypes, db.noteTypes.id.equalsExp(db.notes.noteTypeId)),
+      innerJoin(db.decks, db.decks.id.equalsExp(db.cards.deckId)),
+    ])..where(db.cards.id.isIn(ids))).get();
+    final byId = <int, CardContent>{};
+    for (final row in rows) {
+      final card = row.readTable(db.cards);
+      final note = row.readTable(db.notes);
+      final type = row.readTable(db.noteTypes);
+      final deck = row.readTable(db.decks);
+      byId[card.id] = _renderContent(card, note, type, deck);
+    }
+    return [
+      for (final card in cards)
+        if (byId[card.id] != null) byId[card.id]!,
+    ];
+  }
+
+  CardContent _renderContent(
+    CardRow card,
+    NoteRow note,
+    NoteTypeRow type,
+    DeckRow deck,
+  ) {
     final template = _template(type.templatesJson, card.templateOrd);
     final rendered = renderAnkiCard(
       questionTemplate: template?['qfmt'] as String? ?? '',
@@ -429,11 +453,18 @@ class StudyService {
     if (root == null) return DueCounts.empty;
     final family = _activeFamily(decks, root);
     if (family.isEmpty) return DueCounts.empty;
-    final ids = family.map((deck) => deck.id).toSet();
-    final cards = await (db.select(
-      db.cards,
-    )..where((row) => row.deckId.isIn(ids))).get();
-    return _countDue(cards, now);
+    final counts = await _directCounts(now);
+    var news = 0;
+    var reviews = 0;
+    var learning = 0;
+    for (final deck in family) {
+      final count = counts[deck.id];
+      if (count == null) continue;
+      news += count.news;
+      reviews += count.reviews;
+      learning += count.learning;
+    }
+    return DueCounts(news: news, reviews: reviews, learning: learning);
   }
 
   Future<DeckRow?> findDeck(int deckId) {
@@ -462,6 +493,7 @@ class StudyService {
     required List<double> learningMinutes,
     required List<double> relearningMinutes,
     bool resetWeights = false,
+    bool? randomOrder,
   }) async {
     final current = await findDeck(deckId);
     final retention = desiredRetention.clamp(0.7, 0.99).toDouble();
@@ -475,6 +507,9 @@ class StudyService {
         learningStepsMinutes: Value(jsonEncode(learningMinutes)),
         relearningStepsMinutes: Value(jsonEncode(relearningMinutes)),
         fsrsWeights: resetWeights ? const Value(null) : const Value.absent(),
+        randomOrder: randomOrder == null
+            ? const Value.absent()
+            : Value(randomOrder),
       ),
     );
     if (current != null && current.enabled != enabled) {
@@ -601,6 +636,7 @@ class StudyService {
     required DateTime now,
     required PracticeSource source,
     required int limit,
+    math.Random? random,
   }) async {
     if (limit <= 0) return const [];
     final decks = await _decks();
@@ -628,34 +664,42 @@ class StudyService {
       return due != 0 ? due : a.id.compareTo(b.id);
     }
 
+    final order = root.randomOrder ? (random ?? math.Random()) : null;
+    void arrange(List<CardRow> cards, int Function(CardRow, CardRow) compare) {
+      cards.sort(compare);
+      final randomOrder = order;
+      if (randomOrder != null) cards.shuffle(randomOrder);
+    }
+
     final eligible = cards.where(keep).toList();
     late final List<CardRow> ordered;
     switch (source) {
       case PracticeSource.extraNew:
-        final scheduled = await queue(rootDeckId: rootDeckId, now: now);
+        final scheduled = await queue(
+          rootDeckId: rootDeckId,
+          now: now,
+          random: order,
+        );
         final queuedNew = scheduled
             .where((card) => card.phase == 'new')
             .map((card) => card.id)
             .toSet();
-        ordered =
-            eligible
-                .where(
-                  (card) => card.phase == 'new' && !queuedNew.contains(card.id),
-                )
-                .toList()
-              ..sort((a, b) {
-                final position = a.newPosition.compareTo(b.newPosition);
-                return position != 0 ? position : a.id.compareTo(b.id);
-              });
+        ordered = eligible
+            .where(
+              (card) => card.phase == 'new' && !queuedNew.contains(card.id),
+            )
+            .toList();
+        arrange(ordered, (a, b) {
+          final position = a.newPosition.compareTo(b.newPosition);
+          return position != 0 ? position : a.id.compareTo(b.id);
+        });
       case PracticeSource.ahead:
-        ordered =
-            eligible
-                .where(
-                  (card) =>
-                      card.phase == 'review' && card.dueMillis >= tomorrow,
-                )
-                .toList()
-              ..sort(byDue);
+        ordered = eligible
+            .where(
+              (card) => card.phase == 'review' && card.dueMillis >= tomorrow,
+            )
+            .toList();
+        arrange(ordered, byDue);
       case PracticeSource.recentAgain:
         final since = now
             .toUtc()
@@ -676,10 +720,13 @@ class StudyService {
             latest[log.cardId] = log.reviewedAtMillis;
           }
         }
-        ordered = eligible.where((card) => latest.containsKey(card.id)).toList()
-          ..sort((a, b) => latest[b.id]!.compareTo(latest[a.id]!));
+        ordered = eligible
+            .where((card) => latest.containsKey(card.id))
+            .toList();
+        arrange(ordered, (a, b) => latest[b.id]!.compareTo(latest[a.id]!));
       case PracticeSource.all:
-        ordered = eligible..sort(byDue);
+        ordered = eligible;
+        arrange(ordered, byDue);
     }
     if (ordered.length <= limit) return ordered;
     return ordered.sublist(0, limit);
@@ -741,52 +788,155 @@ class StudyService {
     return usage;
   }
 
-  DeckSummary _summarize(
-    DeckRow root,
-    List<DeckRow> decks,
-    List<CardRow> cards,
-    Map<int, _Usage> usage,
-    DateTime now,
-  ) {
-    final family = _activeFamily(decks, root);
-    final ids = family.map((deck) => deck.id).toSet();
-    final owned = cards.where((card) => ids.contains(card.deckId)).toList();
-    final queue = _buildQueue(root, family, owned, usage, now, decks);
-    final due = _countDue(owned, now);
-    return DeckSummary(
-      deck: root,
-      news: queue.where((card) => card.phase == 'new').length,
-      learning: queue
-          .where(
-            (card) => card.phase == 'learning' || card.phase == 'relearning',
-          )
-          .length,
-      reviews: queue.where((card) => card.phase == 'review').length,
-      dueNews: due.news,
-      dueReviews: due.reviews,
-    );
-  }
-
-  DueCounts _countDue(Iterable<CardRow> cards, DateTime now) {
+  Future<Map<int, _DirectCounts>> _directCounts(DateTime now) async {
+    final instant = now.millisecondsSinceEpoch;
     final tomorrow = startOfLocalDay(now)
         .add(const Duration(days: 1))
         .millisecondsSinceEpoch;
-    final instant = now.millisecondsSinceEpoch;
-    var news = 0;
-    var reviews = 0;
-    var learning = 0;
-    for (final card in cards) {
-      if (card.suspended || _buried(card, now)) continue;
-      if (card.phase == 'new') {
-        news++;
-      } else if (card.phase == 'review' && card.dueMillis < tomorrow) {
-        reviews++;
-      } else if ((card.phase == 'learning' || card.phase == 'relearning') &&
-          card.dueMillis <= instant) {
-        learning++;
-      }
+    final rows = await db
+        .customSelect(
+          '''
+SELECT deck_id,
+  SUM(CASE
+    WHEN phase = 'new'
+      AND suspended = 0
+      AND (buried_until_millis IS NULL OR buried_until_millis <= ?1)
+    THEN 1 ELSE 0 END) AS news,
+  SUM(CASE
+    WHEN phase = 'review'
+      AND suspended = 0
+      AND (buried_until_millis IS NULL OR buried_until_millis <= ?1)
+      AND due_millis < ?2
+    THEN 1 ELSE 0 END) AS reviews,
+  SUM(CASE
+    WHEN phase IN ('learning', 'relearning')
+      AND suspended = 0
+      AND (buried_until_millis IS NULL OR buried_until_millis <= ?1)
+      AND due_millis <= ?1
+    THEN 1 ELSE 0 END) AS learning
+FROM cards
+GROUP BY deck_id
+''',
+          variables: [Variable<int>(instant), Variable<int>(tomorrow)],
+          readsFrom: {db.cards},
+        )
+        .get();
+    return {
+      for (final row in rows)
+        row.read<int>('deck_id'): _DirectCounts(
+          news: row.read<int>('news'),
+          reviews: row.read<int>('reviews'),
+          learning: row.read<int>('learning'),
+        ),
+    };
+  }
+
+  DeckSummary _summarizeCounts(
+    DeckRow root,
+    List<DeckRow> decks,
+    Map<int, _DirectCounts> counts,
+    Map<int, _Usage> usage,
+  ) {
+    final family = _activeFamily(decks, root);
+    if (family.isEmpty) {
+      return DeckSummary(
+        deck: root,
+        news: 0,
+        learning: 0,
+        reviews: 0,
+        dueNews: 0,
+        dueReviews: 0,
+      );
     }
-    return DueCounts(news: news, reviews: reviews, learning: learning);
+    var dueNews = 0;
+    var dueReviews = 0;
+    var learning = 0;
+    final directNews = <int, int>{};
+    final directReviews = <int, int>{};
+    for (final deck in family) {
+      final count = counts[deck.id];
+      if (count == null) continue;
+      dueNews += count.news;
+      dueReviews += count.reviews;
+      learning += count.learning;
+      directNews[deck.id] = count.news;
+      directReviews[deck.id] = count.reviews;
+    }
+    final newsQuota = {
+      for (final deck in family)
+        deck.id: math.max(
+          0,
+          deck.newPerDay - _consumed(deck, decks, usage, news: true),
+        ),
+    };
+    final reviewQuota = {
+      for (final deck in family)
+        deck.id: math.max(
+          0,
+          deck.reviewsPerDay - _consumed(deck, decks, usage, news: false),
+        ),
+    };
+    return DeckSummary(
+      deck: root,
+      news: _acceptedCount(
+        deck: root,
+        family: family,
+        direct: directNews,
+        quota: newsQuota,
+        allowance: 1 << 30,
+      ),
+      learning: learning,
+      reviews: _acceptedCount(
+        deck: root,
+        family: family,
+        direct: directReviews,
+        quota: reviewQuota,
+        allowance: 1 << 30,
+      ),
+      dueNews: dueNews,
+      dueReviews: dueReviews,
+    );
+  }
+
+  int _consumed(
+    DeckRow deck,
+    List<DeckRow> allDecks,
+    Map<int, _Usage> usage, {
+    required bool news,
+  }) {
+    var total = 0;
+    for (final member in _family(allDecks, deck)) {
+      final bucket = usage[member.id];
+      if (bucket == null) continue;
+      total += news ? bucket.introduced : bucket.reviews;
+    }
+    return total;
+  }
+
+  int _acceptedCount({
+    required DeckRow deck,
+    required List<DeckRow> family,
+    required Map<int, int> direct,
+    required Map<int, int> quota,
+    required int allowance,
+  }) {
+    var left = math.min(allowance, quota[deck.id] ?? 0);
+    final own = math.min(left, direct[deck.id] ?? 0);
+    var taken = own;
+    left -= own;
+    for (final child in _directChildren(family, deck)) {
+      if (left <= 0) break;
+      final childTaken = _acceptedCount(
+        deck: child,
+        family: family,
+        direct: direct,
+        quota: quota,
+        allowance: left,
+      );
+      taken += childTaken;
+      left -= childTaken;
+    }
+    return taken;
   }
 
   List<CardRow> _buildQueue(
@@ -796,27 +946,21 @@ class StudyService {
     Map<int, _Usage> usage,
     DateTime now,
     List<DeckRow> allDecks,
+    math.Random? order,
   ) {
     final tomorrow = startOfLocalDay(now).add(const Duration(days: 1));
     final byName = {for (final deck in family) deck.name: deck};
 
-    int consumed(DeckRow deck, {required bool news}) {
-      var total = 0;
-      for (final member in _family(allDecks, deck)) {
-        final bucket = usage[member.id];
-        if (bucket == null) continue;
-        total += news ? bucket.introduced : bucket.reviews;
-      }
-      return total;
-    }
-
     final quotas = {
       for (final deck in family)
         deck.id: _Quota(
-          news: math.max(0, deck.newPerDay - consumed(deck, news: true)),
+          news: math.max(
+            0,
+            deck.newPerDay - _consumed(deck, allDecks, usage, news: true),
+          ),
           reviews: math.max(
             0,
-            deck.reviewsPerDay - consumed(deck, news: false),
+            deck.reviewsPerDay - _consumed(deck, allDecks, usage, news: false),
           ),
         ),
     };
@@ -840,9 +984,15 @@ class StudyService {
       return due != 0 ? due : a.id.compareTo(b.id);
     }
 
-    overdueLearning.sort(byDue);
-    reviews.sort(byDue);
-    fresh.sort((a, b) {
+    void arrange(List<CardRow> group, int Function(CardRow, CardRow) compare) {
+      group.sort(compare);
+      final randomOrder = order;
+      if (randomOrder != null) group.shuffle(randomOrder);
+    }
+
+    arrange(overdueLearning, byDue);
+    arrange(reviews, byDue);
+    arrange(fresh, (a, b) {
       final position = a.newPosition.compareTo(b.newPosition);
       return position != 0 ? position : a.id.compareTo(b.id);
     });
@@ -1007,6 +1157,28 @@ class _Quota {
 
   int news;
   int reviews;
+}
+
+class _DirectCounts {
+  const _DirectCounts({
+    required this.news,
+    required this.reviews,
+    required this.learning,
+  });
+
+  final int news;
+  final int reviews;
+  final int learning;
+}
+
+List<DeckRow> _directChildren(List<DeckRow> family, DeckRow parent) {
+  final prefix = '${parent.name}::';
+  return [
+    for (final deck in family)
+      if (deck.name.startsWith(prefix) &&
+          !deck.name.substring(prefix.length).contains('::'))
+        deck,
+  ];
 }
 
 DateTime startOfLocalDay(DateTime instant) {
