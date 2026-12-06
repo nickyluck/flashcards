@@ -12,6 +12,7 @@ import 'package:flashcards/ui/practice_sheet.dart';
 import 'package:flashcards/ui/regularity_card.dart';
 import 'package:flashcards/ui/review_page.dart';
 import 'package:flashcards/ui/stats_page.dart';
+import 'package:flashcards/version.dart';
 import 'package:material_ui/material_ui.dart';
 
 class HomePage extends StatefulWidget {
@@ -209,7 +210,7 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Paquets'),
+        title: const Text('Paquets · $appVersionName'),
         actions: [
           IconButton(
             tooltip: 'Statistiques',
