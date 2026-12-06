@@ -366,6 +366,8 @@ html, body { margin: 0; background: #ffffff; color: #1a1a1a; }
 body.card { padding: 16px; font-size: 22px; line-height: 1.45; }
 .cloze { font-weight: bold; color: #1a5fb4; }
 img, svg, video { max-width: 100%; height: auto; }
+</style>
+<style id="user-css">
 $css
 </style>
 <script>

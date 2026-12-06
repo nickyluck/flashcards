@@ -37,7 +37,6 @@ class _ReviewPageState extends State<ReviewPage> {
   final _repeatIds = <int>[];
   final _ratings = <FsrsRating>[];
   Regularity? _regularity;
-  var _generation = 0;
   _RepeatUndo? _repeatUndo;
 
   @override
@@ -112,7 +111,6 @@ class _ReviewPageState extends State<ReviewPage> {
         _preview = null;
         _loading = false;
         _busy = false;
-        _generation++;
       });
     } on Object catch (error) {
       if (!mounted) return;
@@ -224,7 +222,6 @@ class _ReviewPageState extends State<ReviewPage> {
         _revealed = false;
         _preview = null;
         _busy = false;
-        _generation++;
       });
     } on Object catch (error) {
       if (!mounted) return;
@@ -268,7 +265,6 @@ class _ReviewPageState extends State<ReviewPage> {
         _preview = null;
         _due = due;
         _busy = false;
-        _generation++;
       });
       return;
     }
@@ -293,7 +289,6 @@ class _ReviewPageState extends State<ReviewPage> {
       _preview = null;
       _busy = false;
       _loading = false;
-      _generation++;
     });
   }
 
@@ -415,23 +410,13 @@ class _ReviewPageState extends State<ReviewPage> {
           ),
         ),
         Expanded(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 180),
-            layoutBuilder: (currentChild, previousChildren) {
-              return Stack(
-                fit: StackFit.expand,
-                children: [...previousChildren, ?currentChild],
-              );
-            },
-            child: CardSurface(
-              key: ValueKey(_generation),
-              html: side.html,
-              plain: side.plain,
-              sounds: side.sounds,
-              css: current.rendered.css,
-              webDir: library.webDir,
-              mediaDir: library.mediaDir,
-            ),
+          child: CardSurface(
+            html: side.html,
+            plain: side.plain,
+            sounds: side.sounds,
+            css: current.rendered.css,
+            webDir: library.webDir,
+            mediaDir: library.mediaDir,
           ),
         ),
         SafeArea(

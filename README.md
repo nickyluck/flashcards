@@ -11,7 +11,7 @@ flutter run
 
 ## Fichiers Android et iPhone
 
-La bonne application affiche **Paquets · 1.1.0+4** en haut de l'écran d'accueil. **Paquets · 1.1.0** est une version précédente.
+La bonne application affiche **Paquets · 1.1.0+5** en haut de l'écran d'accueil. **Paquets · 1.1.0+4** est une version précédente.
 
 Sur le téléphone, désinstallez Cartes avant d'installer le nouveau fichier. Android refuse souvent de remplacer l'application, parce que le fichier est signé avec la clé de l'ordinateur qui l'a construit.
 

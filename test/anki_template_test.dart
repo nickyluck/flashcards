@@ -136,8 +136,19 @@ void main() {
         document.indexOf('color-scheme: only light'),
         lessThan(document.indexOf('color: red')),
       );
+      expect(document, contains('id="user-css"'));
+      expect(document, contains('id="qa"'));
       expect(cardHtmlFileName(1), 'card-1.html');
       expect(cardHtmlFileName(1), isNot(cardHtmlFileName(2)));
+      final script = cardSwapScript(
+        css: '.card { color: red; }',
+        body: '<b>Bonjour</b><script>alert(1)</script>',
+      );
+      expect(script, contains('user-css'));
+      expect(script, contains('innerHTML'));
+      expect(script, contains('<b>Bonjour</b>'));
+      expect(script, contains('alert(1)'));
+      expect(script, isNot(contains('location.reload')));
     },
   );
 }
