@@ -44,7 +44,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(find.text('Paquets · 1.1.0'), findsOneWidget);
+    expect(find.text('Paquets · 1.1.0+4'), findsOneWidget);
     expect(find.text('Démo'), findsOneWidget);
     expect(find.textContaining('1 carte à étudier'), findsOneWidget);
     expect(find.textContaining('1 nouvelle'), findsWidgets);
